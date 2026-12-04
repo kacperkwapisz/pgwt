@@ -34,15 +34,16 @@ async function createData(context: Context, dataDir: string, template: StoredTem
   rmSync(dataDir, { recursive: true, force: true });
   mkdirSync(path.dirname(dataDir), { recursive: true });
 
+  const binaries = await ensureBinaries(context.config.version, context.env, context.log);
+
   if (template) {
-    if (majorOf(template.version) !== majorOf(context.config.version)) {
-      throw new Error(`Template ${template.name} is Postgres ${majorOf(template.version)} and the config asks for ${context.config.version}; rebuild it with pgwt template build ${template.name}`);
+    if (majorOf(template.version) !== majorOf(binaries.version)) {
+      throw new Error(`Template ${template.name} is Postgres ${majorOf(template.version)} and this worktree runs ${majorOf(binaries.version)}; rebuild it with pgwt template build ${template.name}`);
     }
 
     return { clone: cloneDir(template.dataDir, dataDir), version: template.version, origin: `template:${template.name}@${template.key}`, user: template.user, password: template.password };
   }
 
-  const binaries = await ensureBinaries(context.config.version, context.env, context.log);
   const { user, password } = context.config;
 
   return { clone: cloneDir(await ensureBase(context, binaries), dataDir), version: binaries.version, origin: "initdb", user, password };
@@ -50,7 +51,9 @@ async function createData(context: Context, dataDir: string, template: StoredTem
 
 async function start(context: Context, meta: InstanceMeta) {
   const paths = instancePaths(context.env, meta.id);
-  const binaries = await ensureBinaries(meta.version, context.env, context.log);
+  const binaries = await ensureBinaries(context.config.version, context.env, context.log);
+
+  meta.version = binaries.version;
 
   if (!(await isPortFree(meta.port))) {
     if (context.config.port === meta.port) throw new Error(`Port ${meta.port} (set in ${context.config.file ?? "PGWT_PORT"}) is used by another program`);
@@ -98,12 +101,12 @@ async function create(context: Context, template: StoredTemplate | null) {
   }
 }
 
-function existingMeta(context: Context) {
+async function existingMeta(context: Context) {
   const paths = instancePaths(context.env, context.worktree.id);
   const meta = readMeta(paths.meta);
 
   if (!meta || meta.origin === "creating" || !existsSync(path.join(paths.data, "PG_VERSION"))) return null;
-  const wanted = majorOf(context.config.version);
+  const wanted = majorOf((await ensureBinaries(context.config.version, context.env, context.log)).version);
   const have = majorOf(meta.version);
 
   if (wanted !== have) throw new Error(`This worktree's data is Postgres ${have} and ${context.config.file ?? "the config"} asks for ${wanted}. Run pgwt reset to start over on ${wanted} (the data is discarded).`);
@@ -113,7 +116,7 @@ function existingMeta(context: Context) {
 
 async function upLocked(context: Context, startedAt: number) {
   const paths = instancePaths(context.env, context.worktree.id);
-  const existing = existingMeta(context);
+  const existing = await existingMeta(context);
   const { meta, clone } = existing ? { meta: existing, clone: null } : await create(context, templateFor(context, context.config.template));
 
   const finish = (state: UpState) => {

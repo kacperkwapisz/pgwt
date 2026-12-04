@@ -124,4 +124,21 @@ describe("Postgres 18", () => {
 
     expect(row).toEqual({ major: 18, db: "app" });
   });
+
+  test("switching a worktree to another major refuses to start until reset", async () => {
+    const repo = sandbox.repo("upgrade");
+    const first = await sandbox.json<UpJson>(repo, ["up"]);
+
+    expect(first.version).toStartWith("17.");
+    await sandbox.run(repo, ["down"]);
+    await Bun.write(`${repo}/pgwt.toml`, 'version = "18"\n');
+    const refused = await sandbox.run(repo, ["up"]);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("Run pgwt reset to start over on 18");
+    const reset = await sandbox.json<UpJson>(repo, ["reset"]);
+
+    expect(reset.version).toStartWith("18.");
+    expect(reset.port).toBe(first.port);
+  });
 });

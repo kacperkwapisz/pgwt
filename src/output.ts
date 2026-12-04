@@ -23,7 +23,7 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
 
 /** The stderr note for `up` and `reset`; null when the server was already running. */
 export function describeUp(result: UpResult) {
-  const origin = result.meta.origin.startsWith("template:") ? `from ${result.meta.origin.slice(9)}` : "with initdb";
+  const origin = result.meta.origin.startsWith("template:") ? `from ${result.meta.origin.slice(9)}` : "from a fresh initdb";
 
   if (result.state === "running") return null;
 
