@@ -1,6 +1,6 @@
 # pgwt measurements, 4 Dec 2026
 
-Raw output of `bun tools/bench.ts dist/pgwt-darwin-arm64` (pgwt 0.1.0, Postgres 17.12.0), twice, on the same Mac as the Docker benchmark (`docs-benchmark-2026-12-04.md`). Other agents were working on the machine both times; the 1-minute load average is in each header. Run A predates two script fixes: its `footprint` parser read 0 and its copy comparison used `fs.cpSync`, which clones on APFS, so those rows are left out. The internal disk was 93–94% full.
+Raw output of `bun tools/bench.ts dist/pgwt-darwin-arm64` (pgwt 0.1.0, Postgres 17.12.0), twice, on the same Mac as the Docker benchmark ([`benchmark-2026-12-04.md`](benchmark-2026-12-04.md)). Other agents were working on the machine both times; the 1-minute load average is in each header. Run A predates two script fixes: its `footprint` parser read 0 and its copy comparison used `fs.cpSync`, which clones on APFS, so those rows are left out. The internal disk was 93–94% full.
 
 ## Run A
 

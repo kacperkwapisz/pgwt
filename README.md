@@ -21,7 +21,7 @@ It's meant for development and tests, where the data is disposable. Don't run pr
 
 Five projects on one Mac each ran a Postgres container in Docker. Every worktree an agent opened wanted its
 own database, and the Docker VM held 0.4–2 GB of RAM whether or not anything used it. A
-[benchmark on that Mac](docs-benchmark-2026-12-04.md) compared the official `postgres:17-alpine` image with the same
+[benchmark on that Mac](docs/benchmark-2026-12-04.md) compared the official `postgres:17-alpine` image with the same
 Postgres run natively from portable builds:
 
 | | Docker (OrbStack) | pgwt |
