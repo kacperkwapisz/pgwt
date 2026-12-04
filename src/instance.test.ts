@@ -68,6 +68,17 @@ describe("one server per worktree", () => {
     expect(await withSql(url, async (sql) => (await sql`select id from kept`)[0])).toEqual({ id: 42 });
   });
 
+  test("the server listens on 127.0.0.1 only, even after ALTER SYSTEM asks for every address", async () => {
+    const repo = sandbox.repo("listen");
+    const { url } = await sandbox.json<UpJson>(repo, ["up"]);
+
+    await withSql(url, (sql) => sql`alter system set listen_addresses = '*'`.simple());
+    await sandbox.json(repo, ["down"]);
+    const again = await sandbox.json<UpJson>(repo, ["up"]);
+
+    expect(await withSql(again.url, async (sql) => (await sql`select current_setting('listen_addresses') as listen`)[0])).toEqual({ listen: "127.0.0.1" });
+  });
+
   test("advisory locks block across connections, as on any Postgres", async () => {
     const repo = sandbox.repo("locks");
     const { url } = await sandbox.json<UpJson>(repo, ["up"]);

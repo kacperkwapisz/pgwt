@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SQL } from "bun";
 
+import { LISTEN_ADDRESS } from "./config.ts";
 import { PgwtError } from "./errors.ts";
 import type { Env } from "./paths.ts";
 
@@ -93,11 +94,12 @@ export type StartOptions = { bin: string; dataDir: string; logFile: string; time
 
 /**
  * Starts the server with `pg_ctl` (so it outlives this process) and waits until `postmaster.pid` says it accepts
- * connections. Polls every 10 ms instead of `pg_ctl -w`'s 100 ms.
+ * connections. Polls every 10 ms instead of `pg_ctl -w`'s 100 ms. The listen address goes on the command line, which
+ * wins over every config file, `postgresql.auto.conf` (`ALTER SYSTEM`) included.
  */
 export async function startServer(options: StartOptions) {
   const { bin, dataDir, logFile, timeoutMs = 60_000 } = options;
-  const started = spawnSync(path.join(bin, "pg_ctl"), ["start", "-D", dataDir, "-l", logFile, "-W", "-s"], { encoding: "utf8" });
+  const started = spawnSync(path.join(bin, "pg_ctl"), ["start", "-D", dataDir, "-l", logFile, "-o", `-h ${LISTEN_ADDRESS}`, "-W", "-s"], { encoding: "utf8" });
 
   if (started.status !== 0) throw new PgwtError("start_failed", `pg_ctl start failed: ${started.stderr.trim()}\n${logTail(logFile)}`);
   const deadline = Date.now() + timeoutMs;
