@@ -4,7 +4,7 @@ pgwt's notable changes, newest first, in the [Keep a Changelog](https://keepacha
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The release workflow publishes each version's
 section as its GitHub release notes.
 
-## [0.2.0] - unreleased
+## [0.2.0] - 2026-12-04
 
 ### Changed
 
