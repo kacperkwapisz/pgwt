@@ -19,6 +19,7 @@ Usage: pgwt <command> [options]
   reset [--from NAME]    Throw the data away and start again, from a template or initdb
   status                 Every pgwt server on this machine: worktree, port, state, RAM, disk
   logs [--lines N]       The end of this worktree's Postgres log
+  doctor                 Check binaries, tools, disk and this worktree's server; says how to fix each problem
   gc [--yes]             Remove data of deleted worktrees and superseded templates
   template build NAME [--files GLOB]... [--force] [-- <command>]
                          Run a command against a fresh server and keep its data as template NAME

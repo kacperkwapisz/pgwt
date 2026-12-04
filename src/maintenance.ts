@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { buildTemplate } from "./build.ts";
 import type { Command, CommandInput } from "./commands.ts";
 import { createContext } from "./context.ts";
+import { doctorText, runDoctor } from "./doctor.ts";
 import { PgwtError } from "./errors.ts";
 import { instancePaths } from "./meta.ts";
 import { log, mb, print, statusTable } from "./output.ts";
@@ -109,6 +110,14 @@ const statusCommand: Command = (input) => {
   return 0;
 };
 
+const doctorCommand: Command = async (input) => {
+  const report = await runDoctor(input.cwd, input.env);
+
+  print(input.json, report, doctorText(report));
+
+  return report.ok ? 0 : 1;
+};
+
 const withoutPassword = ({ password: _password, ...template }: StoredTemplate) => template;
 
 function listCommand(input: CommandInput, all: boolean) {
@@ -152,10 +161,11 @@ const templateCommand: Command = async (input) => {
   return 0;
 };
 
-/** The commands that look after pgwt's data: `status`, `gc`, `rm` and `template`. */
+/** The commands that look after pgwt's data: `status`, `gc`, `rm`, `doctor` and `template`. */
 export const MAINTENANCE_COMMANDS = new Map<string, Command>([
   ["status", statusCommand],
   ["gc", gcCommand],
   ["rm", rmCommand],
+  ["doctor", doctorCommand],
   ["template", templateCommand],
 ]);

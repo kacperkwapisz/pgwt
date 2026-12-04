@@ -96,6 +96,15 @@ the server, retry the download, rebuild a template, reset the data). A mistyped 
 `ERR_PARSE_ARGS_*`) is `usage`; anything else unexpected is `internal`, exit 1. `errors.test.ts` checks that README's
 table lists every code under its exit code.
 
+## Doctor (`doctor.ts`)
+
+`pgwt doctor` reads state and changes nothing: it never downloads, starts a server or a watcher, and the only file it
+writes is a probe in the data folder (deleted at once) to prove the folder is writable. "Verified" binaries means the
+SHA-256 recorded at install (`.pgwt-sha256`) matches the pinned one and `postgres --version` runs; the jar itself
+isn't kept, so pgwt can't hash it again. A failing config doesn't stop the other checks: they run with the defaults.
+Exit 1 means a check failed; warnings exit 0, because pgwt still works (a missing download happens on the next `up`,
+a taken port moves the server).
+
 ## Removing an instance
 
 `pgwt rm` removes the current worktree's instance only, under its lock, and deletes the lock file afterwards (as

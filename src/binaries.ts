@@ -80,10 +80,16 @@ export function jarUrl(version: string, platform: Platform, env: Env) {
   return `${base}/io/zonky/test/postgres/${artifact}/${version}/${artifact}-${version}.jar`;
 }
 
+/** Where a downloaded Postgres version is cached: `<cache root>/<version>/<platform>`, with `bin`, `lib` and `share`. */
+export function binariesDir(version: string, platform: Platform, env: Env) {
+  return path.join(cacheRoot(env), version, platform);
+}
+
 /** Postgres server binaries: the folder holding `initdb`, `pg_ctl` and `postgres`, and their version. */
 export type Binaries = { bin: string; version: string; source: "download" | "PGWT_PG_BIN" };
 
-function postgresVersion(bin: string) {
+/** The version `postgres --version` reports in `bin`. */
+export function postgresVersion(bin: string) {
   const run = spawnSync(path.join(bin, "postgres"), ["--version"], { encoding: "utf8" });
   const match = /\(PostgreSQL\)\s+(?<version>\d+(?:\.\d+)*)/u.exec(run.stdout);
 
@@ -162,7 +168,7 @@ export async function ensureBinaries(spec: string, env: Env, log: (line: string)
 
   const version = resolveVersion(spec);
   const platform = currentPlatform();
-  const target = path.join(cacheRoot(env), version, platform);
+  const target = binariesDir(version, platform, env);
   const complete = () => existsSync(path.join(target, ".pgwt-sha256"));
 
   if (!complete()) {
@@ -185,7 +191,7 @@ export function warmUp(binaries: Binaries) {
 
 /** The SHA-256 recorded when a cached download was installed, or null. */
 export function installedChecksum(version: string, env: Env) {
-  const file = path.join(cacheRoot(env), version, currentPlatform(), ".pgwt-sha256");
+  const file = path.join(binariesDir(version, currentPlatform(), env), ".pgwt-sha256");
 
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
 }

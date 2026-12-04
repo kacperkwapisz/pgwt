@@ -107,7 +107,8 @@ turns the idle watcher off. Cache `~/.cache/pgwt` to skip the download (14–71 
 
 ## When a command fails
 
-With `--json`, a failing command prints `{"error": "…", "code": "…"}`; branch on `code`,
+Run `pgwt doctor --json`. Each entry in `checks` has a `status` (`ok`, `warn`, `fail`) and, for a problem, a `fix`
+to run or show the user. With `--json`, a failing command prints `{"error": "…", "code": "…"}`; branch on `code`,
 not on the message:
 
 | `code` (exit) | Do this |
@@ -115,7 +116,7 @@ not on the message:
 | `major_version_mismatch` (7) | The data is from another Postgres major than `pgwt.toml` asks for. `pgwt reset` discards it; ask first if the user's data is in it |
 | `template_missing`, `template_command_failed`, `template_version_mismatch` (6) | `pgwt template build NAME`; fix the command if it failed |
 | `download_failed`, `checksum_mismatch`, `unpack_failed` (5) | Check the network and retry once. A checksum mismatch means the download isn't the pinned build: stop and tell the user. `unpack_failed` on Linux: `apt install xz-utils` |
-| `port_taken`, `start_failed`, `initdb_failed`, `stop_failed` (4) | Read `pgwt logs`; a fixed `port` in `pgwt.toml` may clash with another program |
+| `port_taken`, `start_failed`, `initdb_failed`, `stop_failed` (4) | Read `pgwt logs` and `pgwt doctor`; a fixed `port` in `pgwt.toml` may clash with another program |
 | `ports_exhausted` (4) | `pgwt gc --yes` frees the ports of deleted worktrees |
 | `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries |
 | `usage`, `unknown_command`, `config_invalid`, `confirmation_required` (2) | Fix the command or `pgwt.toml`; `rm` needs `--yes` |

@@ -67,6 +67,7 @@ pgwt psql                     # psql against this worktree's server
 pgwt down                     # stop it (it stops by itself after 15 idle minutes)
 pgwt rm --yes                 # stop it and delete its data
 pgwt status                   # every pgwt server on this machine
+pgwt doctor                   # what's wrong, and how to fix it
 ```
 
 Each worktree keeps its port across restarts, so the URL stays the same and can go in an untracked `.env.local`
@@ -84,6 +85,7 @@ Each worktree keeps its port across restarts, so the URL stays the same and can 
 | `reset [--from NAME]` | Throw this worktree's data away and start again from a template, or from empty |
 | `status` | Every instance on the machine: worktree, port, running or not, RAM, disk, version |
 | `logs [--lines N]` | The end of this worktree's Postgres log |
+| `doctor` | Check the platform, binaries, tools, disk and this worktree's server, with a fix for each problem |
 | `gc [--yes]` | List (or with `--yes`, delete) data of deleted worktrees and superseded templates |
 | `template build NAME [--files GLOB] [--force] [-- <command>]` | Build a template (below) |
 | `template list [--all]`, `template rm NAME [--key KEY]` | List or remove templates |
@@ -93,6 +95,14 @@ Each worktree keeps its port across restarts, so the URL stays the same and can 
 running it twice is safe. `pgwt gc` cleans up after worktrees you already deleted.
 
 ## When something fails
+
+`pgwt doctor` checks what pgwt needs and prints one line per check, marked `ok`, `warn` or `fail`, with the fix
+under each problem: that the platform has builds, that the configured Postgres is downloaded and its SHA-256 matches
+the pinned one, `tar` and `xz` on Linux, `psql` on your PATH, that the data folder is writable, free disk space, this
+worktree's server (running, a stale `postmaster.pid`, its port taken by another program, data from another Postgres
+major), whether the idle watcher runs while servers do, and templates whose files changed since the build. It exits 1
+when a check fails and 0 otherwise; `--json` prints `{"ok": …, "checks": [{"name", "status", "message", "fix",
+"code"}]}`.
 
 Every error has a code, and with `--json` it's printed on stdout as `{"error": "…", "code": "download_failed"}`.
 Without `--json` the message goes to stderr. The exit code tells the kind of error:
