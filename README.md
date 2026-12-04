@@ -1,0 +1,217 @@
+# pgwt
+
+A Postgres server for every git worktree, running natively on your machine, without Docker.
+
+`pgwt up` in a worktree starts that worktree's own Postgres 17 or 18 on 127.0.0.1 and prints its URL. The data
+lives in `~/.local/share/pgwt`, outside the repo. A new worktree gets a fresh server in about 0.2 s, or a copy of a
+migrated and seeded template in about the same time, and a server nobody has connected to for 15 minutes stops on
+its own.
+
+```console
+$ pgwt up
+pgwt: created app-3f1c09aa from a fresh initdb (clonefile) and started it in 0.18 s
+postgresql://postgres:postgres@127.0.0.1:56837/postgres
+
+$ pgwt exec -- bun run test        # DATABASE_URL is set for the command
+```
+
+It's meant for development and tests, where the data is disposable. Don't run production on it.
+
+## Why
+
+Five projects on one Mac each ran a Postgres container in Docker. Every worktree an agent opened wanted its
+own database, and the Docker VM held 0.4–2 GB of RAM whether or not anything used it. A
+[benchmark on that Mac](docs-benchmark-2026-12-04.md) compared the official `postgres:17-alpine` image with the same
+Postgres run natively from portable builds:
+
+| | Docker (OrbStack) | pgwt |
+|---|---:|---:|
+| New server with empty data | 8.2 s (4.5 s with `initdb --no-sync`) | 0.18–0.24 s |
+| Start a stopped server | 1.9 s | 0.12–0.20 s |
+| Stop | 1.4–1.7 s | 0.06–0.08 s |
+| New server from a 435 MB seeded template | (no equivalent) | 0.16–0.34 s |
+| Idle RAM, one server | 18 MiB, plus the VM | 17.6–17.8 MB |
+| Idle RAM, five servers | 95 MiB, plus the VM | 88–98 MB |
+| VM | 0.4–2.0 GB (OrbStack Helper RSS) | none |
+
+Docker numbers are medians from the benchmark; pgwt's are the medians of two runs of `tools/bench.ts` at different
+machine loads ([raw output](docs/measurements-2026-12-04.md)). The same benchmark ran a 3,208-test suite against both
+setups: all tests passed on both once the native server used `max_connections=100` and `timezone=UTC`, which are pgwt's
+defaults.
+
+Per server, the RAM is the same; the saving is the VM, and you get it once no project on the machine needs Docker.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kacperkwapisz/pgwt/main/install.sh | sh
+```
+
+The script downloads the binary for your platform (macOS or Linux, arm64 or x64) from the latest
+[release](https://github.com/kacperkwapisz/pgwt/releases), checks it against the release's `SHA256SUMS`, and puts it
+in `~/.local/bin`. `PGWT_VERSION=v0.1.0` picks a release and `PGWT_INSTALL_DIR` another folder. You can also download
+`pgwt-<os>-<arch>` from a release yourself; it's a single file with no dependencies.
+
+The first `pgwt up` downloads Postgres once per version (a 14–71 MB download, see [How it works](#how-it-works)). On Linux, `tar`
+needs `xz` to unpack it (`apt install xz-utils`). `pgwt psql` needs a `psql` client on your PATH
+(`brew install libpq`, `apt install postgresql-client`), because the Postgres builds pgwt uses contain only the server.
+
+## Use it
+
+```sh
+pgwt up                       # start this worktree's server, print its URL
+eval "$(pgwt env)"            # export DATABASE_URL and PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE
+pgwt exec -- bun run dev      # run one command with those set; the server keeps running afterwards
+TEST_DATABASE_URL=$(pgwt url) bun run test
+pgwt psql                     # psql against this worktree's server
+pgwt down                     # stop it (it stops by itself after 15 idle minutes)
+pgwt status                   # every pgwt server on this machine
+```
+
+Each worktree keeps its port across restarts, so the URL stays the same and can go in an untracked `.env.local`
+(`pgwt env --dotenv >> .env.local`). Two worktrees never share a port or data. Every command takes `--json`.
+
+| Command | What it does |
+|---|---|
+| `up` | Start this worktree's server, creating its data on first use; prints the URL |
+| `url [--db NAME]` | Print the URL (starting the server if needed); `--db` swaps the database name |
+| `env [--dotenv] [--name VAR]` | Print the variables as `export` lines for `eval`, or as `KEY=value` lines |
+| `exec -- <command>` | Start the server, run the command with the variables set, return its exit code |
+| `psql [args]` | Run `psql` from your PATH against this worktree's server |
+| `down [--all]` | Stop this worktree's server, or every server |
+| `reset [--from NAME]` | Throw this worktree's data away and start again from a template, or from empty |
+| `status` | Every instance on the machine: worktree, port, running or not, RAM, disk, version |
+| `logs [--lines N]` | The end of this worktree's Postgres log |
+| `gc [--yes]` | List (or with `--yes`, delete) data of deleted worktrees and superseded templates |
+| `template build NAME [--files GLOB] [--force] [-- <command>]` | Build a template (below) |
+| `template list [--all]`, `template rm NAME [--key KEY]` | List or remove templates |
+| `install [VERSION]` | Download a Postgres version ahead of time (useful in CI) |
+
+## Templates
+
+Running migrations and seeds for every new worktree is slow. A template runs them once and keeps the result:
+
+```sh
+pgwt template build seeded -- bun run db:migrate
+```
+
+pgwt starts a fresh server, runs the command with `DATABASE_URL` set, stops the server and keeps its data folder.
+`pgwt reset --from seeded` then replaces this worktree's data with a copy. On macOS the copy is a single
+`clonefile(2)` call: a 435 MB template cloned in 9 ms, against 363 ms for `cp -c -R` and 1.3 s for `cp -R`, and the
+clone takes no extra disk space until a block changes. On Linux, btrfs and XFS share blocks with reflinks; other file
+systems get a plain copy.
+
+Name the template in `pgwt.toml` and every new worktree starts from it, and pgwt tells you when the files it was built
+from have changed:
+
+```toml
+template = "seeded"
+
+[templates.seeded]
+command = "bun run db:migrate && bun run db:seed"
+files = ["drizzle", "src/db/seed.ts"]    # a change to these makes the template out of date
+```
+
+Worktrees of the same repository share its templates.
+
+## Config
+
+A `pgwt.toml` (or `.pgwt.toml`, or `.pgwt.json`) in the worktree root. Every key is optional; commit it.
+
+```toml
+version = "17"            # Postgres major (17 or 18), or a full version such as "18.7.0"
+database = "app"          # created on first start (default "postgres")
+user = "postgres"
+password = "postgres"     # local only: the server listens on 127.0.0.1 and a unix socket
+port = 55432              # a fixed port; by default pgwt derives one from the worktree's path
+locale = "C"              # "en_US.UTF-8" sorts like the Debian Docker image; "C" like the Alpine one
+idle_timeout = "15m"      # "0" never stops the server
+env = ["DATABASE_URL", "TEST_DATABASE_URL"]   # variables `env` and `exec` set
+template = "seeded"       # what new worktrees and `reset` start from
+
+[settings]                # anything postgresql.conf takes; these override pgwt's defaults
+shared_buffers = "64MB"
+log_min_duration_statement = 200
+```
+
+pgwt's defaults for a disposable dev server: `fsync=off`, `synchronous_commit=off`, `full_page_writes=off`,
+`wal_level=minimal`, `max_wal_senders=0`, `max_wal_size=64MB`, `min_wal_size=32MB`, `autovacuum=off`,
+`shared_buffers=16MB`, `max_connections=100`, `timezone=UTC`, `log_timezone=UTC`, `listen_addresses=127.0.0.1`. Data is
+created with `initdb -E UTF8 --locale=C --no-sync`, password auth over TCP and trust over the unix socket, as in the
+official Docker image.
+
+Environment variables: `PGWT_PG_VERSION`, `PGWT_PORT` and `PGWT_IDLE_TIMEOUT` override the file; `PGWT_DATA_DIR` and
+`PGWT_CACHE_DIR` move pgwt's folders (they follow `XDG_DATA_HOME` and `XDG_CACHE_HOME` by default); `PGWT_PG_BIN`
+points at your own Postgres binaries (Homebrew's `postgresql@17/bin`, Postgres.app) instead of downloading them;
+`PGWT_NO_WATCH=1` keeps the idle watcher from starting.
+
+## CI
+
+The same commands work on GitHub's `ubuntu-latest`, `ubuntu-24.04-arm` and macOS runners, without a service container:
+
+```yaml
+- name: Postgres
+  run: |
+    curl -fsSL https://raw.githubusercontent.com/kacperkwapisz/pgwt/main/install.sh | sh
+    echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+    "$HOME/.local/bin/pgwt" env --dotenv >> "$GITHUB_ENV"
+- run: bun run test
+```
+
+`CI=true` (which GitHub sets) turns the idle watcher off; the server runs until the job ends. To skip the download on
+every run, cache `~/.cache/pgwt` with `actions/cache`. A service container is still the better choice when CI should
+run the exact image production runs.
+
+## How it works
+
+- Postgres builds: zonky's [`embedded-postgres-binaries`](https://github.com/zonkyio/embedded-postgres-binaries)
+  from Maven Central, the builds the npm `embedded-postgres` package and the Java `embedded-postgres` library use (the
+  macOS ones are EDB's signed builds). They include contrib (`pg_trgm`, `btree_gin`, `pgcrypto`, `uuid-ossp`,
+  `hstore`, `citext` and 55 more) and ICU. pgwt pins the SHA-256 of each one it uses and refuses a download that
+  doesn't match. They're cached in `~/.cache/pgwt/<version>/<platform>`: about 300 MB unpacked on macOS (universal
+  arm64 and x86_64 binaries), 60 MB on Linux.
+- One server per worktree: the worktree is `git rev-parse --show-toplevel` (or the current folder outside git).
+  Its data goes in `~/.local/share/pgwt/instances/<name>-<hash>/`, and its port is 55000 plus a hash of its path, moved
+  to the next free one when taken. Servers are started with `pg_ctl`, so they don't belong to any pgwt process, under a
+  file lock, so three `pgwt up` at once give one server.
+- Fast new servers: pgwt runs `initdb` once per Postgres version and clones that folder (or a template) for every
+  new worktree.
+- Idle stop: `pgwt up` starts one background `pgwt watch` per machine (29 MB). Every minute it counts the client
+  connections on each server and stops a server that had none for 15 minutes. It exits when no server runs, so with
+  everything stopped no pgwt process is running. There's nothing to install with launchd or systemd.
+
+[`src/README.md`](src/README.md) has the details and the reasons behind each choice.
+
+## Limits
+
+- Not for production. `fsync` is off: after a power cut or an OS crash the data can be corrupt. `pgwt reset` gets a
+  clean copy back.
+- Contrib extensions only. pgvector, PostGIS, TimescaleDB, pg_cron and other extensions outside Postgres contrib
+  aren't in the builds; keep Docker for projects that need them, or point `PGWT_PG_BIN` at a Postgres that has them.
+- No `psql`, `pg_dump` or `pg_isready` in the downloaded builds; use your own clients.
+- Platforms: macOS and glibc Linux on arm64 and x64. No Windows, and no Alpine (musl) builds yet.
+- Sorting: the default `C` locale sorts like the Alpine Docker image. Set `locale` when you depend on the Debian
+  image's collation.
+- `pgwt status` reports disk as `du` counts it, which counts a clone in full even though it shares its blocks with
+  the template.
+
+## Homebrew
+
+Not published yet. The release assets are laid out for a tap: one binary per platform (`pgwt-darwin-arm64`,
+`pgwt-darwin-x64`, `pgwt-linux-arm64`, `pgwt-linux-x64`) and a `SHA256SUMS` file, which a formula can point at
+directly.
+
+## For agents
+
+[`SKILL.md`](SKILL.md) teaches a coding agent when to use pgwt in any Postgres project: replacing `docker run
+postgres`, wiring `DATABASE_URL`, building templates for seeded test databases, cleaning up and CI. Install it with
+`npx skills add kacperkwapisz/pgwt`.
+
+## Development
+
+`bun install`, then `bun run check` (lint, typecheck and the tests, which start real Postgres servers) and
+`bun run build` (the four binaries in `dist/`). `bun run bench` measures a built binary. See [`AGENTS.md`](AGENTS.md).
+
+## License
+
+MIT

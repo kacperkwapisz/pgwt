@@ -90,7 +90,7 @@ files = ["drizzle", "src/db/seed.ts"]         # a change here makes the template
 ```
 
 This replaces a `services: postgres:` block on `ubuntu-latest`, `ubuntu-24.04-arm` and macOS runners. `CI=true`
-turns the idle watcher off. Cache `~/.cache/pgwt` to skip the download (15–70 MB per Postgres version).
+turns the idle watcher off. Cache `~/.cache/pgwt` to skip the download (14–71 MB per Postgres version).
 
 ## Gotchas
 
