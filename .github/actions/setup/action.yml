@@ -1,0 +1,52 @@
+name: Set up
+description: Bun (.bun-version), Node, and the packages installed from Bun's install cache, which main saves.
+inputs:
+  save:
+    description: Save Bun's install cache when it missed (one job per run, on main)
+    default: 'false'
+  node-version:
+    description: Node for oxlint's JS plugins (empty skips Node)
+    default: '24'
+  budget:
+    description: Seconds the setup may take before the job fails
+    default: '60'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "SETUP_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: .bun-version
+    - id: bun
+      shell: bash
+      run: echo "version=$(bun --version)" >> "$GITHUB_OUTPUT"
+    # Bun's install cache, not node_modules: from it bun install only links, in well under a second.
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: bun-install-v1-${{ runner.os }}-${{ runner.arch }}-bun${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
+        restore-keys: bun-install-v1-${{ runner.os }}-${{ runner.arch }}-bun${{ steps.bun.outputs.version }}-
+        path: ~/.bun/install/cache
+    - if: inputs.node-version != ''
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    # The global store stays off in CI: the saved cache would carry its links too, and a warm cache already installs fast.
+    - shell: bash
+      env:
+        BUN_INSTALL_GLOBAL_STORE: '0'
+      run: bun install --frozen-lockfile
+    - if: inputs.save == 'true' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+        path: ~/.bun/install/cache
+    - shell: bash
+      run: |
+        took=$(( $(date +%s) - SETUP_STARTED ))
+        if [ "$took" -gt "${{ inputs.budget }}" ]; then
+          echo "::error::Setup took ${took} s, over its ${{ inputs.budget }} s budget" >&2
+          exit 1
+        fi
+        echo "Setup took ${took} s of its ${{ inputs.budget }} s budget"

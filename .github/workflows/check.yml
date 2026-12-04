@@ -1,0 +1,44 @@
+name: Check
+
+# Lint, typecheck and every test (the integration tests start real Postgres servers) on each platform pgwt ships for
+# CI: macOS on Apple Silicon and Ubuntu on x64 and arm64. Public repository, so the runners cost nothing; one job per
+# platform because the integration tests are what differs between them. Actions are pinned to commits; nothing here
+# can write.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          save: 'true'
+      # The Postgres builds the tests start (17 and 18, about 15–70 MB each), keyed on the pinned checksums.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/pgwt
+          key: pgwt-postgres-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/binaries.ts') }}
+      - name: Check everything
+        env:
+          TEST_WORKERS: '2'
+        run: bash tools/budget.sh 300 bun tools/check.ts
