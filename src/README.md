@@ -87,6 +87,15 @@ Why this design:
   next `pgwt up` starts both again.
 - **Not checks on each pgwt call alone.** Nothing would stop a server if you never ran pgwt again.
 
+## Errors (`errors.ts`)
+
+Every error pgwt expects is a `PgwtError` with a code from `EXIT_CODES`, and `cli.ts` turns it into the exit code and,
+with `--json`, `{"error", "code"}` on stdout. Agents branch on the code, so a code is never renamed; the message can
+change. Codes group into a few exit codes by what the caller does next (fix the command, install something, look at
+the server, retry the download, rebuild a template, reset the data). A mistyped option (`parseArgs` throws
+`ERR_PARSE_ARGS_*`) is `usage`; anything else unexpected is `internal`, exit 1. `errors.test.ts` checks that README's
+table lists every code under its exit code.
+
 ## CI
 
 `CI=true` turns the watcher off; everything else is the same. `pgwt install` downloads and runs `initdb` up front, so a

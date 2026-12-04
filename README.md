@@ -87,6 +87,23 @@ Each worktree keeps its port across restarts, so the URL stays the same and can 
 | `template list [--all]`, `template rm NAME [--key KEY]` | List or remove templates |
 | `install [VERSION]` | Download a Postgres version ahead of time (useful in CI) |
 
+## When something fails
+
+Every error has a code, and with `--json` it's printed on stdout as `{"error": "…", "code": "download_failed"}`.
+Without `--json` the message goes to stderr. The exit code tells the kind of error:
+
+| Exit | Codes | Meaning |
+|---:|---|---|
+| 1 | `internal`, `lock_timeout`, `copy_failed` | Anything else; `lock_timeout` means another pgwt held a lock pgwt needed and didn't let go |
+| 2 | `unknown_command`, `usage`, `config_invalid` | Wrong command, option or `pgwt.toml` |
+| 3 | `platform_unsupported`, `version_unsupported`, `binaries_invalid`, `psql_missing` | No Postgres build or version for this machine, a broken `PGWT_PG_BIN`, or no `psql` for `pgwt psql` |
+| 4 | `port_taken`, `ports_exhausted`, `initdb_failed`, `start_failed`, `stop_failed` | The server couldn't get a port, start or stop; a failed start quotes the end of the Postgres log |
+| 5 | `download_failed`, `checksum_mismatch`, `unpack_failed` | Downloading Postgres failed, it didn't match its pinned SHA-256, or `tar` couldn't unpack it |
+| 6 | `template_missing`, `template_version_mismatch`, `template_command_failed` | The template isn't built, was built for another Postgres major, or its command failed |
+| 7 | `major_version_mismatch` | This worktree's data is from another Postgres major than the config asks for; `pgwt reset` starts over |
+
+`pgwt exec` exits with its command's code. Codes stay stable between releases; new ones may be added.
+
 ## Templates
 
 Running migrations and seeds for every new worktree is slow. A template runs them once and keeps the result:

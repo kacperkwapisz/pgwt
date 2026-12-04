@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { z } from "zod";
 
+import { PgwtError } from "./errors.ts";
 import type { Env } from "./paths.ts";
 
 /** Config file names pgwt looks for in the worktree root, in this order. */
@@ -22,7 +23,7 @@ const UNIT_MS = new Map([
 export function parseDuration(text: string) {
   const match = DURATION.exec(text.trim());
 
-  if (!match?.groups) throw new Error(`"${text}" isn't a duration; write it like 15m, 90s, 1h or 0`);
+  if (!match?.groups) throw new PgwtError("config_invalid", `"${text}" isn't a duration; write it like 15m, 90s, 1h or 0`);
 
   return Math.round(Number(match.groups.amount) * (UNIT_MS.get(match.groups.unit ?? "m") ?? 60_000));
 }
@@ -92,7 +93,7 @@ function readConfigFile(file: string) {
   try {
     return file.endsWith(".json") ? JSON.parse(text) : Bun.TOML.parse(text);
   } catch (cause) {
-    throw new Error(`${file} doesn't parse: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    throw new PgwtError("config_invalid", `${file} doesn't parse: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
 }
 
@@ -105,7 +106,7 @@ export function loadConfig(root: string, env: Env) {
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "(top level)"}: ${issue.message}`);
 
-    throw new Error(`${file ?? "config"} isn't valid:\n  ${issues.join("\n  ")}`);
+    throw new PgwtError("config_invalid", `${file ?? "config"} isn't valid:\n  ${issues.join("\n  ")}`);
   }
 
   const config: Config = { ...parsed.data, file };

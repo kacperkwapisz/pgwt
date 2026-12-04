@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 
+import { PgwtError } from "./errors.ts";
 import { tryLock, unlock } from "./native.ts";
 
 const POLL_MS = 20;
@@ -23,7 +24,7 @@ export async function withLock<T>(file: string, work: () => Promise<T> | T, opti
 
   try {
     while (!tryLock(fd)) {
-      if (Date.now() > deadline) throw new Error(`Another pgwt is still holding ${file}; try again, or look for a stuck pgwt process`);
+      if (Date.now() > deadline) throw new PgwtError("lock_timeout", `Another pgwt is still holding ${file}; try again, or look for a stuck pgwt process`);
 
       if (!told) {
         options.onWait?.();

@@ -5,7 +5,9 @@ import { parseArgs } from "node:util";
 import { buildTemplate } from "./build.ts";
 import type { Command, CommandInput } from "./commands.ts";
 import { createContext } from "./context.ts";
-import { log, mb, print } from "./output.ts";
+import { PgwtError } from "./errors.ts";
+import { log, mb, print, statusTable } from "./output.ts";
+import { findWorktree } from "./paths.ts";
 import { removeInstance, statusAll } from "./stats.ts";
 import { listTemplates, removeTemplates, type StoredTemplate } from "./templates.ts";
 
@@ -61,6 +63,23 @@ const gcCommand: Command = async (input) => {
   return 0;
 };
 
+function currentId(input: CommandInput) {
+  try {
+    return findWorktree(input.cwd).id;
+  } catch {
+    return null;
+  }
+}
+
+const statusCommand: Command = (input) => {
+  const rows = statusAll(input.env);
+  const current = currentId(input);
+
+  print(input.json, rows.map(({ password: _password, ...row }) => ({ ...row, current: row.id === current })), statusTable(rows, current));
+
+  return 0;
+};
+
 const withoutPassword = ({ password: _password, ...template }: StoredTemplate) => template;
 
 function listCommand(input: CommandInput, all: boolean) {
@@ -79,7 +98,7 @@ const templateCommand: Command = async (input) => {
 
   if (action === "list") return listCommand(input, values.all ?? false);
 
-  if (!name) throw new Error(`Name the template: pgwt template ${action ?? "build"} NAME`);
+  if (!name) throw new PgwtError("usage", `Name the template: pgwt template ${action ?? "build"} NAME`);
   const context = createContext(input.cwd, input.env, log);
 
   if (action === "rm") {
@@ -90,11 +109,11 @@ const templateCommand: Command = async (input) => {
     return 0;
   }
 
-  if (action !== "build") throw new Error(`Unknown template command ${action ?? ""}; use build, list or rm`);
+  if (action !== "build") throw new PgwtError("usage", `Unknown template command ${action ?? ""}; use build, list or rm`);
   const configured = context.config.templates[name];
   const command = input.rest.length > 0 ? input.rest : configured?.command;
 
-  if (!command) throw new Error(`Template ${name} has no command: give one after --, or add [templates.${name}] to pgwt.toml`);
+  if (!command) throw new PgwtError("usage", `Template ${name} has no command: give one after --, or add [templates.${name}] to pgwt.toml`);
   const result = await buildTemplate(context, { name, spec: { command, files: values.files ?? configured?.files ?? [] }, force: values.force ?? false });
   const { template } = result;
   const text = result.built ? `Built template ${name}@${template.key} in ${(template.buildMs / 1000).toFixed(1)} s` : `Template ${name}@${template.key} is up to date (pass --force to rebuild)`;
@@ -104,8 +123,9 @@ const templateCommand: Command = async (input) => {
   return 0;
 };
 
-/** `pgwt gc` and `pgwt template`. */
+/** The commands that look after pgwt's data: `status`, `gc` and `template`. */
 export const MAINTENANCE_COMMANDS = new Map<string, Command>([
+  ["status", statusCommand],
   ["gc", gcCommand],
   ["template", templateCommand],
 ]);

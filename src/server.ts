@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SQL } from "bun";
 
+import { PgwtError } from "./errors.ts";
 import type { Env } from "./paths.ts";
 
 /** What `postmaster.pid` says about a running server. */
@@ -75,7 +76,7 @@ export function initdb(options: InitOptions) {
     const args = ["-D", options.dataDir, "-U", options.user, `--pwfile=${pwfile}`, "--auth-host=scram-sha-256", "--auth-local=trust", "-E", "utf8", `--locale=${options.locale}`, "--no-sync", "--no-instructions"];
     const run = spawnSync(path.join(options.bin, "initdb"), args, { encoding: "utf8", env: { ...options.env, TZ: "UTC", LC_ALL: "C" } });
 
-    if (run.status !== 0) throw new Error(`initdb failed:\n${run.stderr.trim() || run.stdout.trim()}`);
+    if (run.status !== 0) throw new PgwtError("initdb_failed", `initdb failed:\n${run.stderr.trim() || run.stdout.trim()}`);
   } finally {
     spawnSync("rm", ["-f", pwfile]);
   }
@@ -98,7 +99,7 @@ export async function startServer(options: StartOptions) {
   const { bin, dataDir, logFile, timeoutMs = 60_000 } = options;
   const started = spawnSync(path.join(bin, "pg_ctl"), ["start", "-D", dataDir, "-l", logFile, "-W", "-s"], { encoding: "utf8" });
 
-  if (started.status !== 0) throw new Error(`pg_ctl start failed: ${started.stderr.trim()}\n${logTail(logFile)}`);
+  if (started.status !== 0) throw new PgwtError("start_failed", `pg_ctl start failed: ${started.stderr.trim()}\n${logTail(logFile)}`);
   const deadline = Date.now() + timeoutMs;
   let seenPid = false;
 
@@ -110,13 +111,13 @@ export async function startServer(options: StartOptions) {
 
       if (state.status === "ready") return state;
     } else if (seenPid) {
-      throw new Error(`Postgres stopped while starting. The end of its log (${logFile}):\n${logTail(logFile)}`);
+      throw new PgwtError("start_failed", `Postgres stopped while starting. The end of its log (${logFile}):\n${logTail(logFile)}`);
     }
 
     await Bun.sleep(POLL_MS);
   }
 
-  throw new Error(`Postgres didn't accept connections within ${timeoutMs / 1000} s. The end of its log (${logFile}):\n${logTail(logFile)}`);
+  throw new PgwtError("start_failed", `Postgres didn't accept connections within ${timeoutMs / 1000} s. The end of its log (${logFile}):\n${logTail(logFile)}`);
 }
 
 /**
@@ -131,7 +132,7 @@ export async function stopServer(dataDir: string, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
 
   while (processAlive(state.pid) && existsSync(path.join(dataDir, "postmaster.pid"))) {
-    if (Date.now() > deadline) throw new Error(`Postgres (pid ${state.pid}) didn't stop within ${timeoutMs / 1000} s`);
+    if (Date.now() > deadline) throw new PgwtError("stop_failed", `Postgres (pid ${state.pid}) didn't stop within ${timeoutMs / 1000} s`);
     await Bun.sleep(POLL_MS);
   }
 

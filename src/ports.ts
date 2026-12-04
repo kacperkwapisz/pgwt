@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 
 import { z } from "zod";
 
+import { PgwtError } from "./errors.ts";
 import { shortHash } from "./paths.ts";
 
 /** Ports pgwt hands out: 55000–58999, away from 5432 and the usual dev-server ports. */
@@ -39,7 +40,7 @@ export async function allocatePort(id: string, taken: ReadonlySet<number>) {
     if (!taken.has(port) && (await isPortFree(port))) return port;
   }
 
-  throw new Error(`Every port from ${PORT_RANGE.first} to ${PORT_RANGE.first + PORT_RANGE.size - 1} is in use; remove old instances with pgwt gc`);
+  throw new PgwtError("ports_exhausted", `Every port from ${PORT_RANGE.first} to ${PORT_RANGE.first + PORT_RANGE.size - 1} is in use; remove old instances with pgwt gc`);
 }
 
 /** A port the kernel picks as free right now, for short-lived servers such as template builds. */

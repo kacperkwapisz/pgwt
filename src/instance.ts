@@ -6,6 +6,7 @@ import { ensureBinaries, majorOf } from "./binaries.ts";
 import { cloneDir, type CloneMethod } from "./clone.ts";
 import { renderSettings } from "./config.ts";
 import type { Context } from "./context.ts";
+import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { connectionOf, instancePaths, listInstances, readMeta, writeMeta, type InstanceMeta } from "./meta.ts";
 import { dataRoot, type Env, socketDirFor } from "./paths.ts";
@@ -23,7 +24,7 @@ function templateFor(context: Context, name: string | undefined) {
   if (!name) return null;
   const picked = pickTemplate(context, name);
 
-  if (!picked) throw new Error(`No template named ${name} for this repository yet; build it with pgwt template build ${name}`);
+  if (!picked) throw new PgwtError("template_missing", `No template named ${name} for this repository yet; build it with pgwt template build ${name}`);
 
   if (picked.stale) context.log(`Template ${name} is out of date (its files changed); using ${picked.template.key} from ${picked.template.createdAt}. Run pgwt template build ${name} to refresh it.`);
 
@@ -38,7 +39,7 @@ async function createData(context: Context, dataDir: string, template: StoredTem
 
   if (template) {
     if (majorOf(template.version) !== majorOf(binaries.version)) {
-      throw new Error(`Template ${template.name} is Postgres ${majorOf(template.version)} and this worktree runs ${majorOf(binaries.version)}; rebuild it with pgwt template build ${template.name}`);
+      throw new PgwtError("template_version_mismatch", `Template ${template.name} is Postgres ${majorOf(template.version)} and this worktree runs ${majorOf(binaries.version)}; rebuild it with pgwt template build ${template.name}`);
     }
 
     return { clone: cloneDir(template.dataDir, dataDir), version: template.version, origin: `template:${template.name}@${template.key}`, user: template.user, password: template.password };
@@ -56,7 +57,7 @@ async function start(context: Context, meta: InstanceMeta) {
   meta.version = binaries.version;
 
   if (!(await isPortFree(meta.port))) {
-    if (context.config.port === meta.port) throw new Error(`Port ${meta.port} (set in ${context.config.file ?? "PGWT_PORT"}) is used by another program`);
+    if (context.config.port === meta.port) throw new PgwtError("port_taken", `Port ${meta.port} (set in ${context.config.file ?? "PGWT_PORT"}) is used by another program`);
     const taken = new Set(listInstances(context.env).map((other) => other.port));
     const port = await allocatePort(meta.id, taken);
 
@@ -109,7 +110,7 @@ async function existingMeta(context: Context) {
   const wanted = majorOf((await ensureBinaries(context.config.version, context.env, context.log)).version);
   const have = majorOf(meta.version);
 
-  if (wanted !== have) throw new Error(`This worktree's data is Postgres ${have} and ${context.config.file ?? "the config"} asks for ${wanted}. Run pgwt reset to start over on ${wanted} (the data is discarded).`);
+  if (wanted !== have) throw new PgwtError("major_version_mismatch", `This worktree's data is Postgres ${have} and ${context.config.file ?? "the config"} asks for ${wanted}. Run pgwt reset to start over on ${wanted} (the data is discarded).`);
 
   return Object.assign(meta, { idleTimeoutMs: context.config.idle_timeout, port: context.config.port ?? meta.port, worktree: context.worktree.root });
 }

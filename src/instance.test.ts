@@ -133,9 +133,12 @@ describe("Postgres 18", () => {
     await sandbox.run(repo, ["down"]);
     await Bun.write(`${repo}/pgwt.toml`, 'version = "18"\n');
     const refused = await sandbox.run(repo, ["up"]);
+    const refusedJson = await sandbox.run(repo, ["up", "--json"]);
 
-    expect(refused.code).toBe(1);
+    expect(refused.code).toBe(7);
     expect(refused.stderr).toContain("Run pgwt reset to start over on 18");
+    expect(refusedJson.code).toBe(7);
+    expect(refusedJson.stdout).toContain('"code":"major_version_mismatch"');
     const reset = await sandbox.json<UpJson>(repo, ["reset"]);
 
     expect(reset.version).toStartWith("18.");

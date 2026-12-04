@@ -6,12 +6,12 @@ import { ensureBase } from "./base.ts";
 import { currentPlatform, ensureBinaries, resolveVersion, warmUp } from "./binaries.ts";
 import { connectionEnv } from "./build.ts";
 import { createContext, type Context } from "./context.ts";
+import { PgwtError } from "./errors.ts";
 import { down, reset, up, type UpResult } from "./instance.ts";
 import { connectionOf, instancePaths, listInstances } from "./meta.ts";
-import { describeUp, log, print, shellQuote, statusTable, upJson } from "./output.ts";
+import { describeUp, log, print, shellQuote, upJson } from "./output.ts";
 import type { Env } from "./paths.ts";
 import { connectionUrl } from "./server.ts";
-import { statusAll } from "./stats.ts";
 import { ensureWatcher, watch } from "./watch.ts";
 
 /** What a command gets: its arguments, the words after `--`, `--json`, the environment and the folder it runs in. */
@@ -35,7 +35,7 @@ async function upAndWatch(context: Context) {
 function runChild(child: string[], env: Env) {
   const [file, ...args] = child;
 
-  if (!file) throw new Error("Give a command after --, e.g. pgwt exec -- bun test");
+  if (!file) throw new PgwtError("usage", "Give a command after --, e.g. pgwt exec -- bun test");
 
   return Bun.spawn([file, ...args], { env, stdio: ["inherit", "inherit", "inherit"] }).exited;
 }
@@ -82,7 +82,7 @@ const execCommand: Command = async (input) => {
 const psqlCommand: Command = async (input) => {
   const psql = Bun.which("psql", { PATH: input.env.PATH ?? "" });
 
-  if (!psql) throw new Error("psql isn't on your PATH. pgwt's Postgres download has only the server; install the client with brew install libpq (macOS) or apt install postgresql-client (Debian, Ubuntu)");
+  if (!psql) throw new PgwtError("psql_missing", "psql isn't on your PATH. pgwt's Postgres download has only the server; install the client with brew install libpq (macOS) or apt install postgresql-client (Debian, Ubuntu)");
   const result = await upAndWatch(contextOf(input));
 
   return runChild([psql, ...input.args.filter((arg) => arg !== "--json"), ...input.rest], childEnv(input, result, []));
@@ -127,23 +127,6 @@ const logsCommand: Command = (input) => {
   return 0;
 };
 
-function currentId(input: CommandInput) {
-  try {
-    return contextOf(input).worktree.id;
-  } catch {
-    return null;
-  }
-}
-
-const statusCommand: Command = (input) => {
-  const rows = statusAll(input.env);
-  const current = currentId(input);
-
-  print(input.json, rows.map(({ password: _password, ...row }) => ({ ...row, current: row.id === current })), statusTable(rows, current));
-
-  return 0;
-};
-
 const installCommand: Command = async (input) => {
   const context = contextOf(input);
   const spec = input.args.find((arg) => !arg.startsWith("-")) ?? context.config.version;
@@ -162,7 +145,7 @@ const watchCommand: Command = async (input) => {
   return 0;
 };
 
-/** The commands that work on one worktree's server, and the machine-wide ones that need no config. */
+/** The commands that start, stop and use one worktree's server, and `install` and `watch`. */
 export const SERVER_COMMANDS = new Map<string, Command>([
   ["up", upCommand],
   ["url", urlCommand],
@@ -172,7 +155,6 @@ export const SERVER_COMMANDS = new Map<string, Command>([
   ["down", downCommand],
   ["reset", resetCommand],
   ["logs", logsCommand],
-  ["status", statusCommand],
   ["install", installCommand],
   ["watch", watchCommand],
 ]);

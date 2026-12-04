@@ -47,12 +47,12 @@ describe("gc", () => {
 });
 
 describe("errors", () => {
-  test("--json reports an error as JSON with exit code 1", async () => {
+  test("--json reports an error as JSON with its code, and a missing template exits 6", async () => {
     const repo = sandbox.repo("errors");
     const result = await sandbox.run(repo, ["reset", "--from", "missing", "--json"]);
 
-    expect(result.code).toBe(1);
-    expect(JSON.parse(result.stdout)).toEqual({ error: "No template named missing for this repository yet; build it with pgwt template build missing" });
+    expect(result.code).toBe(6);
+    expect(JSON.parse(result.stdout)).toEqual({ error: "No template named missing for this repository yet; build it with pgwt template build missing", code: "template_missing" });
   });
 
   test("a config error names the file and the field", async () => {
@@ -61,7 +61,7 @@ describe("errors", () => {
     await Bun.write(`${repo}/pgwt.toml`, "idle_timeout = \"soon\"\n");
     const result = await sandbox.run(repo, ["up"]);
 
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("pgwt.toml isn't valid");
     expect(result.stderr).toContain("idle_timeout");
   });

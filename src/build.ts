@@ -7,6 +7,7 @@ import { ensureBinaries } from "./binaries.ts";
 import { cloneDir } from "./clone.ts";
 import { renderSettings, type TemplateSpec } from "./config.ts";
 import type { Context } from "./context.ts";
+import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { socketDirFor } from "./paths.ts";
 import { ephemeralPort } from "./ports.ts";
@@ -63,7 +64,7 @@ async function buildIn(context: Context, request: BuildRequest, staging: string)
   log(`Building template ${request.name}: ${Array.isArray(command) ? command.join(" ") : command}`);
   const code = await runCommand({ command, cwd: worktree.root, env: { ...env, ...connectionEnv(connection, config.env), PGWT_TEMPLATE: request.name } });
 
-  if (code !== 0) throw new Error(`The template command exited with code ${code}; template ${request.name} wasn't stored`);
+  if (code !== 0) throw new PgwtError("template_command_failed", `The template command exited with code ${code}; template ${request.name} wasn't stored`);
   await stopServer(dataDir);
 
   return {

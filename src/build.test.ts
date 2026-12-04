@@ -56,7 +56,7 @@ describe("templates", () => {
     const repo = sandbox.repo("broken");
     const failed = await sandbox.run(repo, ["template", "build", "broken", "--", "sh", "-c", "exit 4"]);
 
-    expect(failed.code).toBe(1);
+    expect(failed.code).toBe(6);
     expect(failed.stderr).toContain("exited with code 4");
     expect(await sandbox.json<TemplateJson[]>(repo, ["template", "list"])).toEqual([]);
   });

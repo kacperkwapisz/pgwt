@@ -100,4 +100,18 @@ turns the idle watcher off. Cache `~/.cache/pgwt` to skip the download (14–71 
   "en_US.UTF-8"` in `pgwt.toml` when the project relies on the Debian image's sort order.
 - Test timeouts while the machine's load average is far above its core count come from the load, not pgwt: check
   `uptime` before treating them as regressions.
-- An error with `--json` prints `{"error": "…"}` and exits 1.
+
+## When a command fails
+
+With `--json`, a failing command prints `{"error": "…", "code": "…"}`; branch on `code`, not on the message:
+
+| `code` (exit) | Do this |
+|---|---|
+| `major_version_mismatch` (7) | The data is from another Postgres major than `pgwt.toml` asks for. `pgwt reset` discards it; ask first if the user's data is in it |
+| `template_missing`, `template_command_failed`, `template_version_mismatch` (6) | `pgwt template build NAME`; fix the command if it failed |
+| `download_failed`, `checksum_mismatch`, `unpack_failed` (5) | Check the network and retry once. A checksum mismatch means the download isn't the pinned build: stop and tell the user. `unpack_failed` on Linux: `apt install xz-utils` |
+| `port_taken`, `start_failed`, `initdb_failed`, `stop_failed` (4) | Read `pgwt logs`; a fixed `port` in `pgwt.toml` may clash with another program |
+| `ports_exhausted` (4) | `pgwt gc --yes` frees the ports of deleted worktrees |
+| `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries |
+| `usage`, `unknown_command`, `config_invalid` (2) | Fix the command or `pgwt.toml` |
+| `lock_timeout`, `copy_failed`, `internal` (1) | `lock_timeout`: another pgwt is still working on the same server; check `ps` for a stuck one. Otherwise show the user the message |

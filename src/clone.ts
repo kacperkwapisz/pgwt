@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 
+import { PgwtError } from "./errors.ts";
 import { cloneTree } from "./native.ts";
 
 /** How a directory was copied: one APFS clone, reflinks (btrfs, XFS, bcachefs), or a plain copy. */
@@ -21,7 +22,7 @@ export function cloneDir(source: string, target: string) {
     rmSync(target, { recursive: true, force: true });
     const copied = cp(["-pR", source, target]);
 
-    if (copied.status !== 0) throw new Error(`Couldn't copy ${source} to ${target}: ${copied.stderr.trim()}`);
+    if (copied.status !== 0) throw new PgwtError("copy_failed", `Couldn't copy ${source} to ${target}: ${copied.stderr.trim()}`);
 
     return "copy" as const;
   }
@@ -30,7 +31,7 @@ export function cloneDir(source: string, target: string) {
   rmSync(target, { recursive: true, force: true });
   const copied = cp(["-a", source, target]);
 
-  if (copied.status !== 0) throw new Error(`Couldn't copy ${source} to ${target}: ${copied.stderr.trim()}`);
+  if (copied.status !== 0) throw new PgwtError("copy_failed", `Couldn't copy ${source} to ${target}: ${copied.stderr.trim()}`);
 
   return "copy" as const;
 }

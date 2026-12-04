@@ -1,4 +1,5 @@
 import { SERVER_COMMANDS, type CommandInput } from "./commands.ts";
+import { describeError, PgwtError } from "./errors.ts";
 import { MAINTENANCE_COMMANDS } from "./maintenance.ts";
 import { log, print } from "./output.ts";
 import type { Env } from "./paths.ts";
@@ -25,6 +26,9 @@ Usage: pgwt <command> [options]
   install [VERSION]      Download Postgres (17, 18 or a full version) and initdb once, starting nothing
 
 Options: --json (machine-readable output on every command), --help, --version
+Errors: with --json, {"error": "...", "code": "..."} on stdout. Exit codes: 1 other, 2 usage or config,
+  3 Postgres or psql missing, 4 port or server start, 5 download or checksum, 6 template, 7 data from another
+  Postgres major (run pgwt reset)
 Config: pgwt.toml in the worktree root. Docs: https://github.com/kacperkwapisz/pgwt`;
 
 const COMMANDS = new Map([...SERVER_COMMANDS, ...MAINTENANCE_COMMANDS]);
@@ -53,16 +57,16 @@ export async function main(argv: string[], env: Env, cwd: string) {
   const input: CommandInput = { args: args.slice(args.indexOf(command) + 1), rest, json, env, cwd };
 
   try {
-    if (!handler) throw new Error(`Unknown command ${command}. Run pgwt --help for the list.`);
+    if (!handler) throw new PgwtError("unknown_command", `Unknown command ${command}. Run pgwt --help for the list.`);
 
     return await handler(input);
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
+    const { json: error, exitCode } = describeError(cause);
 
-    if (json) process.stdout.write(`${JSON.stringify({ error: message })}\n`);
-    else log(message);
+    if (json) process.stdout.write(`${JSON.stringify(error)}\n`);
+    else log(error.error);
 
-    return 1;
+    return exitCode;
   }
 }
 

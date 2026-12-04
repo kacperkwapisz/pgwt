@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { cacheRoot, type Env } from "./paths.ts";
 import { readZipEntry } from "./zip.ts";
@@ -56,7 +57,7 @@ export function currentPlatform() {
   const name = `${process.platform}-${process.arch}`;
   const platform = PLATFORMS.find((candidate) => candidate === name);
 
-  if (!platform) throw new Error(`pgwt has no Postgres build for ${name}; it supports ${PLATFORMS.join(", ")}. Set PGWT_PG_BIN to a folder with initdb, pg_ctl and postgres to use your own.`);
+  if (!platform) throw new PgwtError("platform_unsupported", `pgwt has no Postgres build for ${name}; it supports ${PLATFORMS.join(", ")}. Set PGWT_PG_BIN to a folder with initdb, pg_ctl and postgres to use your own.`);
 
   return platform;
 }
@@ -66,7 +67,7 @@ export function resolveVersion(spec: string) {
   if (/^\d+\.\d+\.\d+$/u.test(spec)) return spec;
   const full = LATEST.get(spec);
 
-  if (!full) throw new Error(`pgwt pins Postgres ${[...LATEST.keys()].join(" and ")}; for another major, set version to a full one like 19.0.0 (checked against Maven Central's checksum)`);
+  if (!full) throw new PgwtError("version_unsupported", `pgwt pins Postgres ${[...LATEST.keys()].join(" and ")}; for another major, set version to a full one like 19.0.0 (checked against Maven Central's checksum)`);
 
   return full;
 }
@@ -86,7 +87,7 @@ function postgresVersion(bin: string) {
   const run = spawnSync(path.join(bin, "postgres"), ["--version"], { encoding: "utf8" });
   const match = /\(PostgreSQL\)\s+(?<version>\d+(?:\.\d+)*)/u.exec(run.stdout);
 
-  if (run.status !== 0 || !match?.groups?.version) throw new Error(`${path.join(bin, "postgres")} --version failed: ${run.stderr.trim() || run.stdout.trim()}`);
+  if (run.status !== 0 || !match?.groups?.version) throw new PgwtError("binaries_invalid", `${path.join(bin, "postgres")} --version failed: ${run.stderr.trim() || run.stdout.trim()}`);
 
   return match.groups.version;
 }
@@ -106,7 +107,7 @@ async function expectedChecksum(job: DownloadJob, url: string) {
   log(`Postgres ${version} isn't pinned in this pgwt; checking it against Maven Central's published SHA-256 instead`);
   const response = await fetch(`${url}.sha256`);
 
-  if (!response.ok) throw new Error(`No Postgres ${version} build for ${platform} on Maven Central (${response.status} for ${url}.sha256)`);
+  if (!response.ok) throw new PgwtError("download_failed", `No Postgres ${version} build for ${platform} on Maven Central (${response.status} for ${url}.sha256)`);
 
   return (await response.text()).trim().split(/\s+/u)[0] ?? "";
 }
@@ -119,11 +120,11 @@ async function download(job: DownloadJob) {
   log(`Downloading Postgres ${version} for ${platform} from Maven Central (once per version)`);
   const response = await fetch(url);
 
-  if (!response.ok) throw new Error(`Couldn't download ${url}: ${response.status} ${response.statusText}`);
+  if (!response.ok) throw new PgwtError("download_failed", `Couldn't download ${url}: ${response.status} ${response.statusText}`);
   const jar = new Uint8Array(await response.arrayBuffer());
   const actual = createHash("sha256").update(jar).digest("hex");
 
-  if (actual !== expected) throw new Error(`The download of Postgres ${version} for ${platform} doesn't match its checksum (expected ${expected}, got ${actual}); nothing was installed`);
+  if (actual !== expected) throw new PgwtError("checksum_mismatch", `The download of Postgres ${version} for ${platform} doesn't match its checksum (expected ${expected}, got ${actual}); nothing was installed`);
   const staging = `${target}.partial-${process.pid}`;
   const archive = `${staging}.txz`;
 
@@ -134,7 +135,7 @@ async function download(job: DownloadJob) {
   try {
     const untar = spawnSync("tar", ["-xJf", archive, "-C", staging], { encoding: "utf8" });
 
-    if (untar.status !== 0) throw new Error(`Couldn't unpack Postgres: tar needs xz (apt install xz-utils, dnf install xz). ${untar.stderr.trim()}`);
+    if (untar.status !== 0) throw new PgwtError("unpack_failed", `Couldn't unpack Postgres: tar needs xz (apt install xz-utils, dnf install xz). ${untar.stderr.trim()}`);
     writeFileSync(path.join(staging, ".pgwt-sha256"), `${actual}\n`);
     rmSync(target, { recursive: true, force: true });
     renameSync(staging, target);
@@ -153,7 +154,7 @@ export async function ensureBinaries(spec: string, env: Env, log: (line: string)
     const bin = path.resolve(env.PGWT_PG_BIN);
 
     for (const tool of ["initdb", "pg_ctl", "postgres"]) {
-      if (!existsSync(path.join(bin, tool))) throw new Error(`PGWT_PG_BIN is ${bin}, which has no ${tool}`);
+      if (!existsSync(path.join(bin, tool))) throw new PgwtError("binaries_invalid", `PGWT_PG_BIN is ${bin}, which has no ${tool}`);
     }
 
     return { bin, version: postgresVersion(bin), source: "PGWT_PG_BIN" } satisfies Binaries;
