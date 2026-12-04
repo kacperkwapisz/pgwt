@@ -21,7 +21,8 @@ section as its GitHub release notes.
   (0.3–0.5 s for the macOS build); later starts compare inodes, sizes and change times (about 10 ms). A changed build
   is refused with `checksum_mismatch`.
 - The `initdb` that new servers clone moved from the cache to the data folder, so the cache holds only checked
-  binaries and may be read-only. The first `up` after upgrading runs `initdb` once more.
+  binaries and may be read-only. The first `up` after upgrading runs `initdb` once more; the old copies in
+  `~/.cache/pgwt/base` can be deleted.
 - The agent skill moved to `skills/pgwt/SKILL.md`, so `npx skills add kacperkwapisz/pgwt` installs only the skill (8 KB) instead of copying the whole repository.
 
 ## [0.1.0] - 2026-12-04

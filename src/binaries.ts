@@ -6,7 +6,7 @@ import path from "node:path";
 import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { cacheRoot, type Env } from "./paths.ts";
-import { fingerprint, treeHash, verifyBuild, writeStamp } from "./verify.ts";
+import { fingerprint, treeHash, treeRecord, verifyBuild, writeStamp } from "./verify.ts";
 import { readZipEntry } from "./zip.ts";
 
 /** Platforms pgwt has Postgres builds for, as `<os>-<arch>`. */
@@ -182,6 +182,8 @@ export async function download(job: DownloadJob) {
     rmSync(target, { recursive: true, force: true });
     renameSync(staging, target);
     writeStamp(env, `${version}-${platform}`, { tree, fingerprint: fingerprint(target) });
+    mkdirSync(path.dirname(treeRecord(env, `${version}-${platform}`)), { recursive: true });
+    writeFileSync(treeRecord(env, `${version}-${platform}`), `${tree}\n`);
 
     return tree;
   } finally {
@@ -190,25 +192,34 @@ export async function download(job: DownloadJob) {
   }
 }
 
-function expectedTree(version: string, platform: Platform, target: string) {
+/** Which cached build to check, and where to say how. */
+export type BuildCheck = { version: string; platform: Platform; env: Env; log: (line: string) => void };
+
+function expectedTree({ version, platform, target, env, log }: BuildCheck & { target: string }) {
   const pinned = PINNED_TREES.get(version)?.get(platform);
 
   if (pinned) return pinned;
+  const own = treeRecord(env, `${version}-${platform}`);
+
+  if (existsSync(own)) return readFileSync(own, "utf8").trim();
   const recorded = path.join(target, ".pgwt-tree");
 
   if (!existsSync(recorded)) throw new PgwtError("binaries_invalid", `The cached Postgres ${version} in ${target} has no record of its files, so pgwt can't check it; delete that folder and run pgwt install ${version} again`);
+  log(`Postgres ${version} isn't pinned and wasn't unpacked with this data folder, so pgwt checks it against the cache's own record, which anyone who can write the cache can change`);
 
   return readFileSync(recorded, "utf8").trim();
 }
 
 /**
- * Checks the cached build of `version` against its pinned tree (or, unpinned, the tree recorded when it was
- * installed) before anything runs it (`verifyBuild`).
+ * Checks the cached build of `version` against its pinned tree before anything runs it (`verifyBuild`). An unpinned
+ * version is checked against the tree this data folder noted when it unpacked it, else, with a note in the log,
+ * against the `.pgwt-tree` in the cache, which only says what was unpacked.
  */
-export function verifyCached(version: string, platform: Platform, env: Env) {
+export function verifyCached(check: BuildCheck) {
+  const { version, platform, env } = check;
   const target = binariesDir(version, platform, env);
 
-  return verifyBuild({ root: target, build: `${version}-${platform}`, tree: expectedTree(version, platform, target), env, label: `Postgres ${version}` });
+  return verifyBuild({ root: target, build: `${version}-${platform}`, tree: expectedTree({ ...check, target }), env, label: `Postgres ${version}` });
 }
 
 /**
@@ -238,7 +249,7 @@ export async function ensureBinaries(spec: string, env: Env, log: (line: string)
     }, { timeoutMs: 600_000, onWait: () => log(`Waiting for another pgwt to finish downloading Postgres ${version}`) });
   }
 
-  verifyCached(version, platform, env);
+  verifyCached({ version, platform, env, log });
 
   const bin = path.join(target, "bin");
 

@@ -42,8 +42,10 @@ signed builds (universal arm64 + x86_64); all four platforms include contrib (`p
   files (name, inode, size, mode, modification and change time) in `verified/`, and later starts only compare the
   fingerprint (about 10 ms). Changing a file's contents or replacing it changes its change time or inode, and only the
   kernel sets change times, so a matching fingerprint means nothing changed. The note lives in the data folder, which
-  is the user's own; whoever can write it can change their servers anyway. A version pgwt doesn't pin is checked against
-  the `.pgwt-tree` written when it was unpacked. `bun tools/tree-hashes.ts` prints `PINNED_TREES` for a new pin.
+  is the user's own; whoever can write it can change their servers anyway. A version pgwt doesn't pin is checked against the tree the data folder noted when it unpacked it
+  (`verified/<build>.tree`), else, with a note, against the cache's `.pgwt-tree`, which only someone trusting the cache
+  can rely on. A build that changes while it's being hashed is refused too; what's left is the moment between the
+  check and `pg_ctl` starting it, which only a cache nobody else writes closes. `bun tools/tree-hashes.ts` prints `PINNED_TREES` for a new pin.
 - **The base `initdb` lives in the data folder**, not the cache: it's cloned into every new server and nothing checks
   it, so it has to come from a folder only the user writes. The cache then holds only checked binaries and works
   read-only (a cache another program fills for several users).

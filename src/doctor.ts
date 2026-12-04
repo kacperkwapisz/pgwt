@@ -77,7 +77,7 @@ function downloadedCheck(version: string, env: Env) {
   const pinned = PINNED_TREES.get(version)?.get(platform);
 
   try {
-    verifyCached(version, platform, env);
+    verifyCached({ version, platform, env, log });
     postgresVersion(path.join(dir, "bin"));
   } catch (cause) {
     const { json } = describeError(cause);

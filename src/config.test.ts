@@ -101,6 +101,12 @@ describe("loadConfig", () => {
     expect(loadConfig(dir, {}).settings).toMatchObject({ work_mem: "8MB", enable_seqscan: false, "pg_stat_statements.track": "all" });
   });
 
+  test("a dotted name needs a setting after the dot", () => {
+    const dir = folderWith("empty-dot", "pgwt.toml", '[settings]\n"pg_stat_statements." = "x"\n');
+
+    expect(configError(dir)).toContain("settings.pg_stat_statements.: Invalid key");
+  });
+
   test("a value with a line break is refused", () => {
     const dir = folderWith("newline", ".pgwt.json", JSON.stringify({ settings: { log_line_prefix: "a'\narchive_command = 'sh" } }));
 

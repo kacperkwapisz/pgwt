@@ -73,6 +73,11 @@ export function stampFile(env: Env, build: string) {
   return path.join(dataRoot(env), "verified", `${build}.json`);
 }
 
+/** Where pgwt keeps the tree of an unpinned build it unpacked itself: in the data folder, out of the cache's reach. */
+export function treeRecord(env: Env, build: string) {
+  return path.join(dataRoot(env), "verified", `${build}.tree`);
+}
+
 function readStamp(file: string) {
   try {
     return Stamp.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -99,8 +104,8 @@ export function writeStamp(env: Env, build: string, stamp: z.input<typeof Stamp>
 /**
  * Checks that the build at `root` is still the one `tree` names before pgwt runs it. When the stamp in the data
  * folder says this exact tree (same files, inodes, sizes and times) matched before, that's enough; otherwise every
- * file is hashed again. A build that doesn't match is refused, so a cache someone else could write can't swap in a
- * changed `postgres` or library.
+ * file is hashed again. A build that doesn't match, or that changes while it's hashed, is refused, so a cache someone
+ * else could write can't swap in a changed `postgres` or library.
  */
 export function verifyBuild(options: { root: string; build: string; tree: string; env: Env; label: string }) {
   const { root, build, tree, env, label } = options;
@@ -112,7 +117,8 @@ export function verifyBuild(options: { root: string; build: string; tree: string
 
   if (actual !== tree) throw new PgwtError("checksum_mismatch", `The cached ${label} in ${root} changed since it was installed (its files hash to ${actual}, not ${tree}); pgwt won't run it. Delete that folder and run pgwt install again`);
 
-  if (fingerprint(root) === before) writeStamp(env, build, { tree, fingerprint: before });
+  if (fingerprint(root) !== before) throw new PgwtError("checksum_mismatch", `The cached ${label} in ${root} changed while pgwt was checking it; pgwt won't run it. Run the command again, and find out what writes that folder`);
+  writeStamp(env, build, { tree, fingerprint: before });
 
   return "hashed";
 }

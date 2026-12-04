@@ -44,7 +44,7 @@ const Identifier = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/u, "use lowercase l
 const Version = z.union([z.number().int(), z.string()]).transform(String).pipe(z.string().regex(/^\d+(?:\.\d+\.\d+)?$/u, "use a major version like 17 or a full one like 17.12.0"));
 const Setting = z.union([z.string(), z.number(), z.boolean()]);
 
-const Settings = z.record(z.string().regex(/^[a-z_][a-z0-9_.]*$/u), Setting).superRefine((settings, context) => {
+const Settings = z.record(z.string().regex(/^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?$/u, "use a setting name such as work_mem or pg_stat_statements.track"), Setting).superRefine((settings, context) => {
   for (const [name, value] of Object.entries(settings)) {
     const problem = settingProblem(name, value);
 

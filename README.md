@@ -180,8 +180,9 @@ and `auto_explain`, and those two extensions' own settings (`"pg_stat_statements
 command, opens a listener, loads another library or names a file is refused with `config_invalid` and the setting's
 name: `listen_addresses`, every `*_command`, `ssl*`, `archive*`, `restore*`, `local_preload_libraries`,
 `session_preload_libraries`, `dynamic_library_path`, `log_directory` and the like. A `pgwt.toml` comes with the repo,
-so a repo you clone can't make your Postgres run its commands or listen beyond 127.0.0.1. The full list is
-`ALLOWED_SETTINGS` in `src/settings.ts`; open an issue for one you need.
+so a repo you clone can't make your Postgres run its commands or listen beyond 127.0.0.1. The list is
+`ALLOWED_SETTINGS` in `src/settings.ts`, plus every `enable_*` planner switch and the settings of `pg_stat_statements`,
+`auto_explain`, `plpgsql` and `pg_trgm`; open an issue for one you need.
 
 pgwt's defaults for a disposable dev server: `fsync=off`, `synchronous_commit=off`, `full_page_writes=off`,
 `wal_level=minimal`, `max_wal_senders=0`, `max_wal_size=64MB`, `min_wal_size=32MB`, `autovacuum=off`,
@@ -219,9 +220,10 @@ run the exact image production runs.
   macOS ones are EDB's signed builds). They include contrib (`pg_trgm`, `btree_gin`, `pgcrypto`, `uuid-ossp`,
   `hstore`, `citext` and 55 more) and ICU. pgwt pins the SHA-256 of each one it uses and refuses a download that
   doesn't match. They're cached in `~/.cache/pgwt/<version>/<platform>`: about 300 MB unpacked on macOS (universal
-  arm64 and x86_64 binaries), 60 MB on Linux. pgwt also pins the hash of every unpacked file and checks the cached
-  build against it before each start, so a cache someone else can write (a shared or synced folder) can't swap in a
-  changed `postgres` or library: the first start in a data folder reads every file (0.3–0.5 s for the 300 MB macOS
+  arm64 and x86_64 binaries), 60 MB on Linux. For the versions it pins (17.12.0 and 18.7.0), pgwt also pins the hash
+  of every unpacked file and checks the cached build against it before each start, so a cache someone else can write
+  (a shared or synced folder) can't swap in a changed `postgres` or library. Another version is checked against what
+  your data folder noted when it unpacked it, or, if someone else unpacked it, only against the cache's own note: the first start in a data folder reads every file (0.3–0.5 s for the 300 MB macOS
   build), later ones compare only the files' inodes, sizes and change times with what it noted then (about 10 ms). The
   cache may be read-only.
 - One server per worktree: the worktree is `git rev-parse --show-toplevel` (or the current folder outside git).

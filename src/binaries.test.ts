@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { currentPlatform, ensureBinaries, jarUrl, LATEST, PINNED, PLATFORMS, resolveVersion } from "./binaries.ts";
+import { treeHash } from "./verify.ts";
 import { makeZip } from "./zip.test-utils.ts";
 
 const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), "pgwt-binaries-")));
@@ -97,7 +98,7 @@ describe("downloads", () => {
     expect(existsSync(path.join(cache, "99.2.0", currentPlatform(), "bin"))).toBe(false);
   });
 
-  test("a cached build is checked again before every use: a swapped postgres is refused, a read-only cache is fine", async () => {
+  test("a cached build is checked again before every use: a swapped postgres is refused, even with the cache's own record rewritten, and a read-only cache is fine", async () => {
     const { jar } = fakeBundle("99.3");
     const artifactPath = new URL(jarUrl("99.3.0", currentPlatform(), { PGWT_MAVEN_URL: "http://x" })).pathname;
     const server = serve(new Map<string, Uint8Array | string>([[artifactPath, jar], [`${artifactPath}.sha256`, createHash("sha256").update(jar).digest("hex")]]));
@@ -123,6 +124,8 @@ describe("downloads", () => {
 
     writeFileSync(path.join(target, "bin", "postgres"), "#!/bin/sh\necho planted\n");
     await expect(ensureBinaries("99.3.0", { PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-reader") }, (line) => line)).rejects.toThrow("changed since it was installed");
+    writeFileSync(path.join(target, ".pgwt-tree"), `${treeHash(target)}\n`);
+    await expect(ensureBinaries("99.3.0", { PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-installer") }, (line) => line)).rejects.toThrow("changed since it was installed");
   });
 
   test("PGWT_PG_BIN uses your own binaries and reads their version", async () => {
