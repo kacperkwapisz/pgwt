@@ -1,0 +1,23 @@
+name: Feature request
+description: Something pgwt should do that it doesn't
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The task, and where pgwt gets in the way or falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like pgwt to do
+      description: A command, flag or config key, and what it would print.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead now
+      description: Workarounds you use, or other tools that already do it.

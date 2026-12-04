@@ -1,0 +1,43 @@
+name: Bug report
+description: pgwt did something wrong or failed
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what you got instead (with the error and its `code` if there was one).
+      placeholder: |
+        $ pgwt up --json
+        {"error": "...", "code": "..."}
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Steps from a fresh worktree, and your pgwt.toml if you have one.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: pgwt --version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: pgwt doctor --json
+      description: Run it in the worktree where the problem happens. It contains paths on your machine; edit them out if you need to.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and architecture
+      placeholder: macOS 26.1 on arm64, Ubuntu 24.04 on x64, GitHub Actions ubuntu-latest
+    validations:
+      required: true

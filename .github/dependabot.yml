@@ -1,0 +1,16 @@
+# Weekly update pull requests for the pinned GitHub Actions (workflows and .github/actions/setup) and the Bun
+# packages in bun.lock.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/setup"]
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
