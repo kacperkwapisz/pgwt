@@ -67,13 +67,19 @@ export function statusAll(env: Env) {
   });
 }
 
-/** Stops an instance if it runs and deletes its folder. */
+/** Stops an instance if it runs and deletes its folder and lock; false when there was no folder to delete. */
 export async function removeInstance(env: Env, id: string) {
   const paths = instancePaths(env, id);
 
-  await withLock(paths.lock, async () => {
+  const existed = await withLock(paths.lock, async () => {
+    if (!existsSync(paths.dir)) return false;
     await stopServer(paths.data);
     rmSync(paths.dir, { recursive: true, force: true });
+
+    return true;
   });
+
   rmSync(paths.lock, { force: true });
+
+  return existed;
 }

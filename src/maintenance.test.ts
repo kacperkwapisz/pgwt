@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
 
-import { createSandbox, type UpJson } from "./cli.test-utils.ts";
+import { createSandbox, withSql, type UpJson } from "./cli.test-utils.ts";
 
 const sandbox = createSandbox();
 
@@ -43,6 +44,36 @@ describe("gc", () => {
 
     expect(removed.removed.filter((line) => line.startsWith("template t@"))).toHaveLength(1);
     expect(await sandbox.json<unknown[]>(repo, ["template", "list"])).toHaveLength(1);
+  });
+});
+
+type RmJson = { id: string; removed: boolean };
+
+describe("rm", () => {
+  test("refuses without --yes when there's no terminal to ask in, and keeps the server", async () => {
+    const repo = sandbox.repo("rm-refused");
+    const { id } = await sandbox.json<UpJson>(repo, ["up"]);
+    const result = await sandbox.run(repo, ["rm", "--json"]);
+
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "confirmation_required" });
+    const status = await sandbox.json<StatusJson>(repo, ["status"]);
+
+    expect(status.find((row) => row.id === id)?.running).toBe(true);
+  });
+
+  test("--yes stops the server and deletes its data and lock; a second call removes nothing", async () => {
+    const repo = sandbox.repo("rm-yes");
+    const { id, url } = await sandbox.json<UpJson>(repo, ["up"]);
+    const removed = await sandbox.json<RmJson>(repo, ["rm", "--yes"]);
+
+    expect(removed).toEqual({ id, removed: true });
+    expect(existsSync(path.join(sandbox.env.PGWT_DATA_DIR, "instances", id))).toBe(false);
+    expect(existsSync(path.join(sandbox.env.PGWT_DATA_DIR, "locks", `${id}.lock`))).toBe(false);
+    expect((await sandbox.json<StatusJson>(repo, ["status"])).map((row) => row.id)).not.toContain(id);
+    await expect(withSql(url, (sql) => sql`select 1`)).rejects.toThrow();
+    expect(await sandbox.json<RmJson>(repo, ["rm", "--yes"])).toEqual({ id, removed: false });
+    expect(await sandbox.json<RmJson>(repo, ["rm"])).toEqual({ id, removed: false });
   });
 });
 

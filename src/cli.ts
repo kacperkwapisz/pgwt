@@ -15,6 +15,7 @@ Usage: pgwt <command> [options]
   exec -- <command>      Start the server, run a command with DATABASE_URL set, leave the server running
   psql [args]            Run psql (from your PATH) against this worktree's server
   down [--all]           Stop this worktree's server (--all: every server)
+  rm [--yes]             Stop this worktree's server and delete its data (asks first unless --yes)
   reset [--from NAME]    Throw the data away and start again, from a template or initdb
   status                 Every pgwt server on this machine: worktree, port, state, RAM, disk
   logs [--lines N]       The end of this worktree's Postgres log

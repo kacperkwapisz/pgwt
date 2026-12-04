@@ -9,6 +9,7 @@ export const EXIT_CODES = {
   unknown_command: 2,
   usage: 2,
   config_invalid: 2,
+  confirmation_required: 2,
   platform_unsupported: 3,
   version_unsupported: 3,
   binaries_invalid: 3,

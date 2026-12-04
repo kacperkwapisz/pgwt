@@ -71,7 +71,11 @@ files = ["drizzle", "src/db/seed.ts"]         # a change here makes the template
 
 ## 4. Clean up
 
-- `pgwt down` when the task is done. A watcher stops servers idle for 15 minutes anyway; `down` frees the memory now.
+- At the end of a task, `pgwt rm --yes` in each worktree whose database you created: it stops the server and deletes
+  its data, and it's safe to repeat (`{"removed": false}` the second time). Always pass `--yes`: without a terminal
+  to ask in, `rm` refuses.
+- Use `pgwt down` instead when the user will keep working in that worktree's database: it stops the server and keeps
+  the data. A watcher stops servers idle for 15 minutes anyway; `down` frees the memory now.
 - After removing a worktree, `pgwt gc` lists the data it left; `pgwt gc --yes` deletes it. Run `--yes` when the user
   asked for cleanup or the worktrees listed are ones you removed.
 - `pgwt reset` discards this worktree's data. Reset data that tests or you created; ask before resetting a database
@@ -103,7 +107,8 @@ turns the idle watcher off. Cache `~/.cache/pgwt` to skip the download (14–71 
 
 ## When a command fails
 
-With `--json`, a failing command prints `{"error": "…", "code": "…"}`; branch on `code`, not on the message:
+With `--json`, a failing command prints `{"error": "…", "code": "…"}`; branch on `code`,
+not on the message:
 
 | `code` (exit) | Do this |
 |---|---|
@@ -113,5 +118,5 @@ With `--json`, a failing command prints `{"error": "…", "code": "…"}`; branc
 | `port_taken`, `start_failed`, `initdb_failed`, `stop_failed` (4) | Read `pgwt logs`; a fixed `port` in `pgwt.toml` may clash with another program |
 | `ports_exhausted` (4) | `pgwt gc --yes` frees the ports of deleted worktrees |
 | `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries |
-| `usage`, `unknown_command`, `config_invalid` (2) | Fix the command or `pgwt.toml` |
+| `usage`, `unknown_command`, `config_invalid`, `confirmation_required` (2) | Fix the command or `pgwt.toml`; `rm` needs `--yes` |
 | `lock_timeout`, `copy_failed`, `internal` (1) | `lock_timeout`: another pgwt is still working on the same server; check `ps` for a stuck one. Otherwise show the user the message |

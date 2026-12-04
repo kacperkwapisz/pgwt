@@ -6,6 +6,7 @@ import { buildTemplate } from "./build.ts";
 import type { Command, CommandInput } from "./commands.ts";
 import { createContext } from "./context.ts";
 import { PgwtError } from "./errors.ts";
+import { instancePaths } from "./meta.ts";
 import { log, mb, print, statusTable } from "./output.ts";
 import { findWorktree } from "./paths.ts";
 import { removeInstance, statusAll } from "./stats.ts";
@@ -59,6 +60,34 @@ const gcCommand: Command = async (input) => {
 
   for (const template of templates) rmSync(template.dir, { recursive: true, force: true });
   print(input.json, { removed: lines, candidates: lines }, `Removed:\n  ${listed}`);
+
+  return 0;
+};
+
+const rmCommand: Command = async (input) => {
+  const { values } = parseArgs({ args: input.args, options: { yes: { type: "boolean" }, json: { type: "boolean" } } });
+  const worktree = findWorktree(input.cwd);
+  const { id } = worktree;
+
+  if (!existsSync(instancePaths(input.env, id).dir)) {
+    print(input.json, { id, removed: false }, "This worktree has no pgwt data to remove.");
+
+    return 0;
+  }
+
+  if (!values.yes) {
+    if (!process.stdin.isTTY) throw new PgwtError("confirmation_required", `pgwt rm deletes the data of ${id} (${worktree.root}). There's no terminal to ask in, so pass --yes to confirm.`);
+
+    if (!(await confirm(`Stop ${id} (${worktree.root}) and delete its data?`))) {
+      print(input.json, { id, removed: false }, "Kept the data.");
+
+      return 0;
+    }
+  }
+
+  const removed = await removeInstance(input.env, id);
+
+  print(input.json, { id, removed }, removed ? `Removed ${id}: stopped its server and deleted its data.` : "This worktree has no pgwt data to remove.");
 
   return 0;
 };
@@ -123,9 +152,10 @@ const templateCommand: Command = async (input) => {
   return 0;
 };
 
-/** The commands that look after pgwt's data: `status`, `gc` and `template`. */
+/** The commands that look after pgwt's data: `status`, `gc`, `rm` and `template`. */
 export const MAINTENANCE_COMMANDS = new Map<string, Command>([
   ["status", statusCommand],
   ["gc", gcCommand],
+  ["rm", rmCommand],
   ["template", templateCommand],
 ]);

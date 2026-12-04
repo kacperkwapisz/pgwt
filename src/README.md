@@ -96,6 +96,12 @@ the server, retry the download, rebuild a template, reset the data). A mistyped 
 `ERR_PARSE_ARGS_*`) is `usage`; anything else unexpected is `internal`, exit 1. `errors.test.ts` checks that README's
 table lists every code under its exit code.
 
+## Removing an instance
+
+`pgwt rm` removes the current worktree's instance only, under its lock, and deletes the lock file afterwards (as
+`gc` does). Without a terminal it needs `--yes`, so a script that forgot it stops with `confirmation_required` instead of
+waiting on a prompt nobody answers.
+
 ## CI
 
 `CI=true` turns the watcher off; everything else is the same. `pgwt install` downloads and runs `initdb` up front, so a

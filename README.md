@@ -65,6 +65,7 @@ pgwt exec -- bun run dev      # run one command with those set; the server keeps
 TEST_DATABASE_URL=$(pgwt url) bun run test
 pgwt psql                     # psql against this worktree's server
 pgwt down                     # stop it (it stops by itself after 15 idle minutes)
+pgwt rm --yes                 # stop it and delete its data
 pgwt status                   # every pgwt server on this machine
 ```
 
@@ -79,6 +80,7 @@ Each worktree keeps its port across restarts, so the URL stays the same and can 
 | `exec -- <command>` | Start the server, run the command with the variables set, return its exit code |
 | `psql [args]` | Run `psql` from your PATH against this worktree's server |
 | `down [--all]` | Stop this worktree's server, or every server |
+| `rm [--yes]` | Stop this worktree's server and delete its data; asks first, and without a terminal refuses unless `--yes` |
 | `reset [--from NAME]` | Throw this worktree's data away and start again from a template, or from empty |
 | `status` | Every instance on the machine: worktree, port, running or not, RAM, disk, version |
 | `logs [--lines N]` | The end of this worktree's Postgres log |
@@ -86,6 +88,9 @@ Each worktree keeps its port across restarts, so the URL stays the same and can 
 | `template build NAME [--files GLOB] [--force] [-- <command>]` | Build a template (below) |
 | `template list [--all]`, `template rm NAME [--key KEY]` | List or remove templates |
 | `install [VERSION]` | Download a Postgres version ahead of time (useful in CI) |
+
+`pgwt rm --json` prints `{"id": "…", "removed": true}`, and `"removed": false` when the worktree had no data, so
+running it twice is safe. `pgwt gc` cleans up after worktrees you already deleted.
 
 ## When something fails
 
@@ -95,7 +100,7 @@ Without `--json` the message goes to stderr. The exit code tells the kind of err
 | Exit | Codes | Meaning |
 |---:|---|---|
 | 1 | `internal`, `lock_timeout`, `copy_failed` | Anything else; `lock_timeout` means another pgwt held a lock pgwt needed and didn't let go |
-| 2 | `unknown_command`, `usage`, `config_invalid` | Wrong command, option or `pgwt.toml` |
+| 2 | `unknown_command`, `usage`, `config_invalid`, `confirmation_required` | Wrong command, option or `pgwt.toml`; `confirmation_required` is `rm` without `--yes` and no terminal to ask in |
 | 3 | `platform_unsupported`, `version_unsupported`, `binaries_invalid`, `psql_missing` | No Postgres build or version for this machine, a broken `PGWT_PG_BIN`, or no `psql` for `pgwt psql` |
 | 4 | `port_taken`, `ports_exhausted`, `initdb_failed`, `start_failed`, `stop_failed` | The server couldn't get a port, start or stop; a failed start quotes the end of the Postgres log |
 | 5 | `download_failed`, `checksum_mismatch`, `unpack_failed` | Downloading Postgres failed, it didn't match its pinned SHA-256, or `tar` couldn't unpack it |
