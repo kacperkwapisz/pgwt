@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { currentPlatform, ensureBinaries, jarUrl, LATEST, PINNED, PLATFORMS, resolveVersion } from "./binaries.ts";
+import { treeHash } from "./verify.ts";
 import { makeZip } from "./zip.test-utils.ts";
 
 const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), "pgwt-binaries-")));
@@ -97,10 +98,44 @@ describe("downloads", () => {
     expect(existsSync(path.join(cache, "99.2.0", currentPlatform(), "bin"))).toBe(false);
   });
 
-  test("PGWT_PG_BIN uses your own binaries and reads their version", async () => {
+  test("a cached build is checked again before every use: a swapped postgres is refused, even with the cache's own record rewritten, and a read-only cache is fine", async () => {
+    const { jar } = fakeBundle("99.3");
+    const artifactPath = new URL(jarUrl("99.3.0", currentPlatform(), { PGWT_MAVEN_URL: "http://x" })).pathname;
+    const server = serve(new Map<string, Uint8Array | string>([[artifactPath, jar], [`${artifactPath}.sha256`, createHash("sha256").update(jar).digest("hex")]]));
+    const cache = path.join(scratch, "cache-checked");
+
+    try {
+      await ensureBinaries("99.3.0", { PGWT_MAVEN_URL: server.url, PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-installer") }, (line) => line);
+    } finally {
+      await server.stop();
+    }
+
+    const target = path.join(cache, "99.3.0", currentPlatform());
+
+    spawnSync("chmod", ["-R", "a-w", target]);
+
+    try {
+      const reader = await ensureBinaries("99.3.0", { PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-reader") }, (line) => line);
+
+      expect(reader.version).toBe("99.3.0");
+    } finally {
+      spawnSync("chmod", ["-R", "u+w", target]);
+    }
+
+    writeFileSync(path.join(target, "bin", "postgres"), "#!/bin/sh\necho planted\n");
+    await expect(ensureBinaries("99.3.0", { PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-reader") }, (line) => line)).rejects.toThrow("changed since it was installed");
+    writeFileSync(path.join(target, ".pgwt-tree"), `${treeHash(target)}\n`);
+    await expect(ensureBinaries("99.3.0", { PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-installer") }, (line) => line)).rejects.toThrow("changed since it was installed");
+  });
+
+  test("PGWT_PG_BIN needs PGWT_PG_BIN_UNCHECKED=1, then uses your own binaries, reads their version and says they're unchecked", async () => {
     const { dir } = fakeBundle("16.4");
-    const binaries = await ensureBinaries("17", { PGWT_PG_BIN: path.join(dir, "bin") }, (line) => line);
+    const lines: string[] = [];
+
+    await expect(ensureBinaries("17", { PGWT_PG_BIN: path.join(dir, "bin") }, (line) => lines.push(line))).rejects.toThrow("set PGWT_PG_BIN_UNCHECKED=1 as well");
+    const binaries = await ensureBinaries("17", { PGWT_PG_BIN: path.join(dir, "bin"), PGWT_PG_BIN_UNCHECKED: "1" }, (line) => lines.push(line));
 
     expect(binaries).toEqual({ bin: path.join(dir, "bin"), version: "16.4", source: "PGWT_PG_BIN" });
+    expect(lines).toEqual([`Using unchecked Postgres binaries from PGWT_PG_BIN (${path.join(dir, "bin")}): pgwt checks only its own downloads`]);
   });
 });

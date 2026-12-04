@@ -6,6 +6,7 @@ import path from "node:path";
 import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { cacheRoot, type Env } from "./paths.ts";
+import { fingerprint, treeHash, treeRecord, verifyBuild, writeStamp } from "./verify.ts";
 import { readZipEntry } from "./zip.ts";
 
 /** Platforms pgwt has Postgres builds for, as `<os>-<arch>`. */
@@ -42,6 +43,31 @@ export const PINNED = new Map<string, Map<Platform, string>>([
       ["darwin-x64", "b30057b89dcf6d9c45b22d1f9acddd1a0c8999193d00e7fad8058b6863c6620b"],
       ["linux-x64", "10a1954a80519c634b59a9c452c3a4c5ea24c409fa0a65ba28b76f36157edecc"],
       ["linux-arm64", "762b7e43792918748e1e19c027f3ea2b294e8574c58a110faeef0e239affac0f"],
+    ]),
+  ],
+]);
+
+/**
+ * The `treeHash` of each pinned jar once unpacked: what pgwt checks the cached build against before every start
+ * (`verifyBuild`). `bun tools/tree-hashes.ts` prints these from the jars in `PINNED`.
+ */
+export const PINNED_TREES = new Map<string, Map<Platform, string>>([
+  [
+    "17.12.0",
+    new Map<Platform, string>([
+      ["darwin-arm64", "a32a2e6c598e94c596644eb1938e7002e3afbf95b95a1b5a3db9c8098655c549"],
+      ["darwin-x64", "a32a2e6c598e94c596644eb1938e7002e3afbf95b95a1b5a3db9c8098655c549"],
+      ["linux-x64", "56e14bf9ba9e3c577ba02a867daf1c2627ff84265f840f5fca91a566da35d6ea"],
+      ["linux-arm64", "5b4fafa36f7919c0e634bed8de1f61294f077998a44743f8fc571faa901a3cf0"],
+    ]),
+  ],
+  [
+    "18.7.0",
+    new Map<Platform, string>([
+      ["darwin-arm64", "8cbe0e79d6d07780eb18bbb7c6dbc53198fa0029ac1b9318bab396504eb93235"],
+      ["darwin-x64", "8cbe0e79d6d07780eb18bbb7c6dbc53198fa0029ac1b9318bab396504eb93235"],
+      ["linux-x64", "8e4cfb13ce8e9d18dd2def091e11403bb4182cfdc974c234d98902ddba940665"],
+      ["linux-arm64", "48b4c232944401d91a408784f06ae7fd700d3bbf7f669b96a909bc65fe35b9d8"],
     ]),
   ],
 ]);
@@ -103,7 +129,8 @@ export function majorOf(version: string) {
   return Number(version.split(".")[0]);
 }
 
-type DownloadJob = { version: string; platform: Platform; target: string; env: Env; log: (line: string) => void };
+/** One build to download and unpack into `target`; `tree` is the `treeHash` it must unpack to, when pinned. */
+export type DownloadJob = { version: string; platform: Platform; target: string; env: Env; log: (line: string) => void; tree: string | undefined };
 
 async function expectedChecksum(job: DownloadJob, url: string) {
   const { version, platform, log } = job;
@@ -118,7 +145,11 @@ async function expectedChecksum(job: DownloadJob, url: string) {
   return (await response.text()).trim().split(/\s+/u)[0] ?? "";
 }
 
-async function download(job: DownloadJob) {
+/**
+ * Downloads a build, checks the jar's SHA-256, unpacks it, checks the unpacked tree against `job.tree` when given,
+ * records both hashes (`.pgwt-sha256`, `.pgwt-tree`) and moves it into `target`. Answers the tree's hash.
+ */
+export async function download(job: DownloadJob) {
   const { version, platform, target, env, log } = job;
   const url = jarUrl(version, platform, env);
   const expected = await expectedChecksum(job, url);
@@ -142,22 +173,67 @@ async function download(job: DownloadJob) {
     const untar = spawnSync("tar", ["-xJf", archive, "-C", staging], { encoding: "utf8" });
 
     if (untar.status !== 0) throw new PgwtError("unpack_failed", `Couldn't unpack Postgres: tar needs xz (apt install xz-utils, dnf install xz). ${untar.stderr.trim()}`);
+    rmSync(archive, { force: true });
+    const tree = treeHash(staging);
+
+    if (job.tree && tree !== job.tree) throw new PgwtError("checksum_mismatch", `Postgres ${version} for ${platform} unpacked to files that don't match the pinned tree (expected ${job.tree}, got ${tree}); nothing was installed`);
     writeFileSync(path.join(staging, ".pgwt-sha256"), `${actual}\n`);
+    writeFileSync(path.join(staging, ".pgwt-tree"), `${tree}\n`);
     rmSync(target, { recursive: true, force: true });
     renameSync(staging, target);
+    writeStamp(env, `${version}-${platform}`, { tree, fingerprint: fingerprint(target) });
+    mkdirSync(path.dirname(treeRecord(env, `${version}-${platform}`)), { recursive: true });
+    writeFileSync(treeRecord(env, `${version}-${platform}`), `${tree}\n`);
+
+    return tree;
   } finally {
     rmSync(archive, { force: true });
     rmSync(staging, { recursive: true, force: true });
   }
 }
 
+/** Which cached build to check, and where to say how. */
+export type BuildCheck = { version: string; platform: Platform; env: Env; log: (line: string) => void };
+
+function expectedTree({ version, platform, target, env, log }: BuildCheck & { target: string }) {
+  const pinned = PINNED_TREES.get(version)?.get(platform);
+
+  if (pinned) return pinned;
+  const own = treeRecord(env, `${version}-${platform}`);
+
+  if (existsSync(own)) return readFileSync(own, "utf8").trim();
+  const recorded = path.join(target, ".pgwt-tree");
+
+  if (!existsSync(recorded)) throw new PgwtError("binaries_invalid", `The cached Postgres ${version} in ${target} has no record of its files, so pgwt can't check it; delete that folder and run pgwt install ${version} again`);
+  log(`Postgres ${version} isn't pinned and wasn't unpacked with this data folder, so pgwt checks it against the cache's own record, which anyone who can write the cache can change`);
+
+  return readFileSync(recorded, "utf8").trim();
+}
+
 /**
- * Postgres binaries for `spec` (a major or full version): `PGWT_PG_BIN` when set, else the cached download in
- * `~/.cache/pgwt/<version>/<platform>`, downloaded and checked on first use.
+ * Checks the cached build of `version` against its pinned tree before anything runs it (`verifyBuild`). An unpinned
+ * version is checked against the tree this data folder noted when it unpacked it, else, with a note in the log,
+ * against the `.pgwt-tree` in the cache, which only says what was unpacked.
+ */
+export function verifyCached(check: BuildCheck) {
+  const { version, platform, env } = check;
+  const target = binariesDir(version, platform, env);
+
+  return verifyBuild({ root: target, build: `${version}-${platform}`, tree: expectedTree({ ...check, target }), env, label: `Postgres ${version}` });
+}
+
+/**
+ * Postgres binaries for `spec` (a major or full version): `PGWT_PG_BIN` when set together with
+ * `PGWT_PG_BIN_UNCHECKED=1` (nothing checks those, and pgwt says so every time), else the cached download in
+ * `~/.cache/pgwt/<version>/<platform>`, downloaded and checked on first use and checked again before every use
+ * (`verifyBuild`: against `PINNED_TREES`, or for a version pgwt doesn't pin, against the tree recorded at install).
  */
 export async function ensureBinaries(spec: string, env: Env, log: (line: string) => void) {
   if (env.PGWT_PG_BIN) {
     const bin = path.resolve(env.PGWT_PG_BIN);
+
+    if (env.PGWT_PG_BIN_UNCHECKED !== "1") throw new PgwtError("binaries_invalid", `PGWT_PG_BIN is ${bin}, which pgwt can't check against a pinned build. If you trust it, set PGWT_PG_BIN_UNCHECKED=1 as well; otherwise unset PGWT_PG_BIN to use pgwt's checked builds`);
+    log(`Using unchecked Postgres binaries from PGWT_PG_BIN (${bin}): pgwt checks only its own downloads`);
 
     for (const tool of ["initdb", "pg_ctl", "postgres"]) {
       if (!existsSync(path.join(bin, tool))) throw new PgwtError("binaries_invalid", `PGWT_PG_BIN is ${bin}, which has no ${tool}`);
@@ -173,9 +249,11 @@ export async function ensureBinaries(spec: string, env: Env, log: (line: string)
 
   if (!complete()) {
     await withLock(`${target}.lock`, async () => {
-      if (!complete()) await download({ version, platform, target, env, log });
+      if (!complete()) await download({ version, platform, target, env, log, tree: PINNED_TREES.get(version)?.get(platform) });
     }, { timeoutMs: 600_000, onWait: () => log(`Waiting for another pgwt to finish downloading Postgres ${version}`) });
   }
+
+  verifyCached({ version, platform, env, log });
 
   const bin = path.join(target, "bin");
 

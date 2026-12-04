@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { ensureBase } from "./base.ts";
-import { ensureBinaries } from "./binaries.ts";
+import { ensureBinaries, majorOf } from "./binaries.ts";
 import { cloneDir } from "./clone.ts";
 import { renderSettings, type TemplateSpec } from "./config.ts";
 import type { Context } from "./context.ts";
@@ -11,7 +11,7 @@ import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { socketDirFor } from "./paths.ts";
 import { ephemeralPort } from "./ports.ts";
-import { connectionUrl, ensureDatabase, startServer, stopServer, type Connection } from "./server.ts";
+import { connectionUrl, ensureDatabase, prepareData, randomPassword, setPassword, startServer, stopServer, type Connection } from "./server.ts";
 import { readTemplate, repoTemplatesDir, templateKey, type StoredTemplate, type TemplateMeta } from "./templates.ts";
 
 /** A command to run with a server's variables set; a string runs through `sh -c`. */
@@ -54,12 +54,15 @@ async function buildIn(context: Context, request: BuildRequest, staging: string)
   const startedAt = performance.now();
   const binaries = await ensureBinaries(config.version, env, log);
   const dataDir = path.join(staging, "data");
-  const connection = { port: await ephemeralPort(), user: config.user, password: config.password, database: config.database };
+  const connection = { port: await ephemeralPort(), user: config.user, password: randomPassword(), database: config.database };
+  const pins = { port: connection.port, socketDir: socketDirFor(staging, connection.port), dataDir, major: majorOf(binaries.version) };
   const { command } = request.spec;
 
   cloneDir(await ensureBase(context, binaries), dataDir);
-  writeFileSync(path.join(dataDir, "pgwt.conf"), renderSettings(config, connection.port, socketDirFor(staging, connection.port)));
-  await startServer({ bin: binaries.bin, dataDir, logFile: path.join(staging, "postgres.log") });
+  writeFileSync(path.join(dataDir, "pgwt.conf"), renderSettings(config, pins));
+  prepareData({ dataDir, socketDir: pins.socketDir, log });
+  setPassword({ bin: binaries.bin, dataDir, user: connection.user, password: connection.password, env });
+  await startServer({ bin: binaries.bin, dataDir, logFile: path.join(staging, "postgres.log"), pins });
   await ensureDatabase(connection);
   log(`Building template ${request.name}: ${Array.isArray(command) ? command.join(" ") : command}`);
   const code = await runCommand({ command, cwd: worktree.root, env: { ...env, ...connectionEnv(connection, config.env), PGWT_TEMPLATE: request.name } });
@@ -76,7 +79,6 @@ async function buildIn(context: Context, request: BuildRequest, staging: string)
     files: request.spec.files,
     version: binaries.version,
     user: config.user,
-    password: config.password,
     database: config.database,
     createdAt: new Date().toISOString(),
     buildMs: Math.round(performance.now() - startedAt),

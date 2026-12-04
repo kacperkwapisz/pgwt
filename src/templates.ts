@@ -18,7 +18,7 @@ const TemplateSchema = z.object({
   files: z.array(z.string()),
   version: z.string(),
   user: z.string(),
-  password: z.string(),
+  password: z.string().optional(),
   database: z.string(),
   createdAt: z.string(),
   buildMs: z.number(),

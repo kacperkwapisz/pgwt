@@ -18,7 +18,7 @@ its own.
 ```console
 $ pgwt up
 pgwt: created app-3f1c09aa from a fresh initdb (clonefile) and started it in 0.18 s
-postgresql://postgres:postgres@127.0.0.1:56837/postgres
+postgresql://postgres:Xq3ZpT8wLm2NvB7cRk4YdF9sHj6GaE1u@127.0.0.1:56837/postgres
 
 $ pgwt exec -- bun run test        # DATABASE_URL is set for the command
 ```
@@ -161,28 +161,66 @@ A `pgwt.toml` (or `.pgwt.toml`, or `.pgwt.json`) in the worktree root. Every key
 version = "17"            # Postgres major (17 or 18), or a full version such as "18.7.0"
 database = "app"          # created on first start (default "postgres")
 user = "postgres"
-password = "postgres"     # local only: the server listens on 127.0.0.1 and a unix socket
 port = 55432              # a fixed port; by default pgwt derives one from the worktree's path
 locale = "C"              # "en_US.UTF-8" sorts like the Debian Docker image; "C" like the Alpine one
 idle_timeout = "15m"      # "0" never stops the server
 env = ["DATABASE_URL", "TEST_DATABASE_URL"]   # variables `env` and `exec` set
 template = "seeded"       # what new worktrees and `reset` start from
 
-[settings]                # anything postgresql.conf takes; these override pgwt's defaults
+[settings]                # Postgres settings from pgwt's allow-list; these override pgwt's defaults
 shared_buffers = "64MB"
 log_min_duration_statement = 200
 ```
 
+`settings` takes the Postgres settings that only tune a local server: memory (`shared_buffers`, `work_mem`, …),
+connections, timeouts, time zone and date formats, logging verbosity (`log_statement`, `log_min_duration_statement`,
+…), the planner (`random_page_cost`, `enable_*`, …), WAL sizes, `shared_preload_libraries` with `pg_stat_statements`
+and `auto_explain`, and those two extensions' own settings (`"pg_stat_statements.track" = "all"`). Anything that runs a
+command, opens a listener, loads another library or names a file is refused with `config_invalid` and the setting's
+name: `listen_addresses`, every `*_command`, `ssl*`, `archive*`, `restore*`, `local_preload_libraries`,
+`session_preload_libraries`, `dynamic_library_path`, `log_directory` and the like. A `pgwt.toml` comes with the repo,
+so a repo you clone can't make your Postgres run its commands or listen beyond 127.0.0.1. The list is
+`ALLOWED_SETTINGS` in `src/settings.ts`, plus every `enable_*` planner switch and the settings of `pg_stat_statements`,
+`auto_explain`, `plpgsql` and `pg_trgm`; open an issue for one you need. Dotted names work quoted
+(`"auto_explain.log_min_duration" = "1s"`) or unquoted (`auto_explain.log_min_duration = "1s"`, which TOML reads as a
+table and pgwt reads back as the dotted name).
+
 pgwt's defaults for a disposable dev server: `fsync=off`, `synchronous_commit=off`, `full_page_writes=off`,
 `wal_level=minimal`, `max_wal_senders=0`, `max_wal_size=64MB`, `min_wal_size=32MB`, `autovacuum=off`,
-`shared_buffers=16MB`, `max_connections=100`, `timezone=UTC`, `log_timezone=UTC`, `listen_addresses=127.0.0.1`. Data is
-created with `initdb -E UTF8 --locale=C --no-sync`, password auth over TCP and trust over the unix socket, as in the
-official Docker image.
+`shared_buffers=16MB`, `max_connections=100`, `timezone=UTC`, `log_timezone=UTC`. Data is created with
+`initdb -E UTF8 --locale=C --no-sync`. [Security](#security) lists what pgwt fixes whatever the config says.
 
 Environment variables: `PGWT_PG_VERSION`, `PGWT_PORT` and `PGWT_IDLE_TIMEOUT` override the file; `PGWT_DATA_DIR` and
 `PGWT_CACHE_DIR` move pgwt's folders (they follow `XDG_DATA_HOME` and `XDG_CACHE_HOME` by default); `PGWT_PG_BIN`
-points at your own Postgres binaries (Homebrew's `postgresql@17/bin`, Postgres.app) instead of downloading them;
-`PGWT_NO_WATCH=1` keeps the idle watcher from starting.
+points at your own Postgres binaries (Homebrew's `postgresql@17/bin`, Postgres.app) instead of downloading them, and
+needs `PGWT_PG_BIN_UNCHECKED=1` next to it, because pgwt can't check those against a pinned build (it says so on every
+run); `PGWT_NO_WATCH=1` keeps the idle watcher from starting.
+
+## Security
+
+pgwt servers are for development, but other programs on your machine can reach 127.0.0.1 too: another agent's
+sandbox, a dev server, a browser page. So pgwt keeps each server to the user who started it:
+
+- **A password of its own.** A new server gets a random 32-character password, stored in
+  `~/.local/share/pgwt/instances/<id>/password` (mode 0600) and handed out by `pgwt url`, `env` and `exec`. There's no
+  shared default: knowing one server's password, or `postgres`, gets nobody into another. A server made by pgwt
+  0.1.0 gets its own on its next start. Set `password` in `pgwt.toml` only when something needs a fixed one, since
+  everyone who can read the repo then knows it.
+- **TCP needs that password** (`scram-sha-256`), and only on 127.0.0.1. **The unix socket** sits in the instance's own
+  `socket` folder; the folder and the socket are 0700, so only your user can open it, which is why it needs no
+  password.
+- **Settings a client can't keep.** Every start pins, on the server's command line (which outranks
+  `postgresql.conf` and `postgresql.auto.conf`): `listen_addresses=127.0.0.1`, pgwt's port and socket folder,
+  `unix_socket_permissions=0700`, `archive_mode=off`, pgwt's own `pg_hba.conf`, and on Postgres 17 and later
+  `allow_alter_system=off`, which refuses `ALTER SYSTEM`. pgwt also writes `pg_hba.conf` again and empties
+  `postgresql.auto.conf` on every start, saying what it cleared. So a client can't move the port, open the socket to
+  others, widen the listen address or turn on WAL archiving for the next start.
+- **`pgwt.toml` can't run commands**: `settings` is an allow-list (above).
+- **The Postgres build is checked before every start** against pinned hashes ([How it works](#how-it-works)).
+  `PGWT_PG_BIN` skips that check, so it needs `PGWT_PG_BIN_UNCHECKED=1`.
+
+The server's role is a superuser, as in the Docker image, so whoever logs in can read and write files as your user
+(`COPY … TO PROGRAM`). The password is what keeps others out; treat a server's URL like a key.
 
 ## CI
 
@@ -208,13 +246,18 @@ run the exact image production runs.
   macOS ones are EDB's signed builds). They include contrib (`pg_trgm`, `btree_gin`, `pgcrypto`, `uuid-ossp`,
   `hstore`, `citext` and 55 more) and ICU. pgwt pins the SHA-256 of each one it uses and refuses a download that
   doesn't match. They're cached in `~/.cache/pgwt/<version>/<platform>`: about 300 MB unpacked on macOS (universal
-  arm64 and x86_64 binaries), 60 MB on Linux.
+  arm64 and x86_64 binaries), 60 MB on Linux. For the versions it pins (17.12.0 and 18.7.0), pgwt also pins the hash
+  of every unpacked file and checks the cached build against it before each start, so a cache someone else can write
+  (a shared or synced folder) can't swap in a changed `postgres` or library. Another version is checked against what
+  your data folder noted when it unpacked it, or, if someone else unpacked it, only against the cache's own note: the first start in a data folder reads every file (0.3–0.5 s for the 300 MB macOS
+  build), later ones compare only the files' inodes, sizes and change times with what it noted then (about 10 ms). The
+  cache may be read-only.
 - One server per worktree: the worktree is `git rev-parse --show-toplevel` (or the current folder outside git).
   Its data goes in `~/.local/share/pgwt/instances/<name>-<hash>/`, and its port is 55000 plus a hash of its path, moved
   to the next free one when taken. Servers are started with `pg_ctl`, so they don't belong to any pgwt process, under a
   file lock, so three `pgwt up` at once give one server.
-- Fast new servers: pgwt runs `initdb` once per Postgres version and clones that folder (or a template) for every
-  new worktree.
+- Fast new servers: pgwt runs `initdb` once per Postgres version and data folder and clones that folder (or a
+  template) for every new worktree.
 - Idle stop: `pgwt up` starts one background `pgwt watch` per machine (29 MB). Every minute it counts the client
   connections on each server and stops a server that had none for 15 minutes. It exits when no server runs, so with
   everything stopped no pgwt process is running. There's nothing to install with launchd or systemd.

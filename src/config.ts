@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { PgwtError } from "./errors.ts";
 import type { Env } from "./paths.ts";
+import { hasControlCharacter, settingProblem } from "./settings.ts";
 
 /** Config file names pgwt looks for in the worktree root, in this order. */
 export const CONFIG_FILES = ["pgwt.toml", ".pgwt.toml", ".pgwt.json"];
@@ -42,6 +43,22 @@ const Name = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/iu, "use letters, digi
 const Identifier = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/u, "use lowercase letters, digits and underscores");
 const Version = z.union([z.number().int(), z.string()]).transform(String).pipe(z.string().regex(/^\d+(?:\.\d+\.\d+)?$/u, "use a major version like 17 or a full one like 17.12.0"));
 const Setting = z.union([z.string(), z.number(), z.boolean()]);
+
+const Settings = z.record(z.string().regex(/^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?$/u, "use a setting name such as work_mem or pg_stat_statements.track"), Setting).superRefine((settings, context) => {
+  for (const [name, value] of Object.entries(settings)) {
+    const problem = settingProblem(name, value);
+
+    if (problem) context.addIssue({ code: "custom", path: [name], message: `pgwt doesn't allow ${name}: ${problem}` });
+  }
+});
+
+const SettingOrGroup = z.union([Setting.transform((value) => new Map([["", value]])), z.record(z.string(), Setting).transform((group) => new Map(Object.entries(group)))]);
+
+const DottedSettings = z
+  .record(z.string(), SettingOrGroup)
+  .transform((raw) => Object.fromEntries(Object.entries(raw).flatMap(([name, values]) => [...values].map(([inner, value]) => [inner ? `${name}.${inner}` : name, value]))))
+  .pipe(Settings);
+
 const Command = z.union([z.string().min(1), z.array(z.string()).min(1)]);
 
 const Template = z.strictObject({
@@ -55,12 +72,12 @@ export const ConfigFile = z.strictObject({
   port: z.number().int().min(1024).max(65_535).optional(),
   database: Identifier.default("postgres"),
   user: Identifier.default("postgres"),
-  password: z.string().min(1).default("postgres"),
+  password: z.string().min(1).refine((password) => !hasControlCharacter(password), "a password can't hold a line break or another control character").optional(),
   locale: z.string().default("C"),
   idle_timeout: Duration.default(15 * 60_000),
   template: Name.optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/u)).min(1).default(["DATABASE_URL"]),
-  settings: z.record(z.string().regex(/^[a-z_][a-z0-9_.]*$/u), Setting).default({}),
+  settings: DottedSettings.default({}),
   templates: z.record(Name, Template).default({}),
 });
 
@@ -70,9 +87,11 @@ export type Config = z.output<typeof ConfigFile> & { file: string | null };
 /** A template's command and the files whose contents decide when it's out of date. */
 export type TemplateSpec = z.output<typeof Template>;
 
+/** The only address a pgwt server listens on, whatever its config or `ALTER SYSTEM` say. */
+export const LISTEN_ADDRESS = "127.0.0.1";
+
 /** Postgres settings every pgwt server starts with. `settings` in the config overrides any of them. */
 export const DEFAULT_SETTINGS = {
-  listen_addresses: "127.0.0.1",
   max_connections: 100,
   shared_buffers: "16MB",
   fsync: "off",
@@ -129,9 +148,36 @@ export function quoteSetting(value: string | number | boolean) {
   return `'${String(value).replaceAll("\\", String.raw`\\`).replaceAll("'", "''")}'`;
 }
 
-/** The `pgwt.conf` that a server's `postgresql.conf` includes: defaults, the config's settings, then port and socket. */
-export function renderSettings(config: Config, port: number, socketDir: string) {
-  const merged = new Map<string, string | number | boolean>([...Object.entries(DEFAULT_SETTINGS), ...Object.entries(config.settings), ["port", port], ["unix_socket_directories", socketDir]]);
+/** Where and how one server runs: what `pinnedSettings` fixes for it. */
+export type Pins = { port: number; socketDir: string; dataDir: string; major: number };
+
+/**
+ * The settings pgwt fixes for every server, whatever `postgresql.conf`, `postgresql.auto.conf` or a client say: the
+ * listen address, port and socket folder, a socket only this user opens, no WAL archiving, pgwt's own `pg_hba.conf`,
+ * and on Postgres 17 and later no `ALTER SYSTEM`. They go in `pgwt.conf` and on the server's command line, which
+ * outranks every config file.
+ */
+export function pinnedSettings(pins: Pins) {
+  const pinned: [string, string | number][] = [
+    ["listen_addresses", LISTEN_ADDRESS],
+    ["port", pins.port],
+    ["unix_socket_directories", pins.socketDir],
+    ["unix_socket_permissions", "0700"],
+    ["archive_mode", "off"],
+    ["hba_file", path.join(pins.dataDir, "pg_hba.conf")],
+  ];
+
+  if (pins.major >= 17) pinned.push(["allow_alter_system", "off"]);
+
+  return pinned;
+}
+
+/**
+ * The `pgwt.conf` that a server's `postgresql.conf` includes: defaults, the config's settings (checked against the
+ * allow-list in `settings.ts`), then `pinnedSettings`.
+ */
+export function renderSettings(config: Config, pins: Pins) {
+  const merged = new Map<string, string | number | boolean>([...Object.entries(DEFAULT_SETTINGS), ...Object.entries(config.settings), ...pinnedSettings(pins)]);
 
   const lines = [...merged].map(([key, value]) => `${key} = ${quoteSetting(value)}`);
 

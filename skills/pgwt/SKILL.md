@@ -48,6 +48,10 @@ database = "app"                              # created on first start; default 
 env = ["DATABASE_URL", "TEST_DATABASE_URL"]   # variables exec and env set
 ```
 
+`[settings]` takes only settings that tune a local server (memory, connections, timeouts, logging, the planner); pgwt
+refuses anything that runs commands, listens beyond 127.0.0.1, loads libraries other than `pg_stat_statements` and
+`auto_explain`, or names files, with `config_invalid` and the setting's name. Don't try to work around that.
+
 Replacing Docker: change the repo's docs (AGENTS.md, README) from `docker run … postgres` to the pgwt command, give
 `pgwt.toml` the database name the old URL used, and remove the container only when the user agrees.
 
@@ -118,6 +122,6 @@ not on the message:
 | `download_failed`, `checksum_mismatch`, `unpack_failed` (5) | Check the network and retry once. A checksum mismatch means the download isn't the pinned build: stop and tell the user. `unpack_failed` on Linux: `apt install xz-utils` |
 | `port_taken`, `start_failed`, `initdb_failed`, `stop_failed` (4) | Read `pgwt logs` and `pgwt doctor`; a fixed `port` in `pgwt.toml` may clash with another program |
 | `ports_exhausted` (4) | `pgwt gc --yes` frees the ports of deleted worktrees |
-| `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries |
+| `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries (with `PGWT_PG_BIN_UNCHECKED=1`) |
 | `usage`, `unknown_command`, `config_invalid`, `confirmation_required` (2) | Fix the command or `pgwt.toml`; `rm` needs `--yes` |
 | `lock_timeout`, `copy_failed`, `internal` (1) | `lock_timeout`: another pgwt is still working on the same server; check `ps` for a stuck one. Otherwise show the user the message |

@@ -1,6 +1,6 @@
 {
   "name": "pgwt",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One native Postgres server per git worktree, without Docker",
   "license": "MIT",
   "private": true,

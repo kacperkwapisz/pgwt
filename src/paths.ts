@@ -80,9 +80,12 @@ export function findWorktree(cwd: string) {
 const SOCKET_PATH_LIMIT = process.platform === "darwin" ? 103 : 107;
 
 /**
- * The folder for a server's unix socket: `dir`, unless the socket's path would pass the OS limit (104 bytes on
- * macOS), in which case the server listens on TCP only and this is an empty string.
+ * The folder for a server's unix socket: `<dir>/socket`, pgwt's own and only the user's (0700), unless the socket's
+ * path would pass the OS limit (104 bytes on macOS), in which case the server listens on TCP only and this is an empty
+ * string.
  */
 export function socketDirFor(dir: string, port: number) {
-  return Buffer.byteLength(path.join(dir, `.s.PGSQL.${port}`)) <= SOCKET_PATH_LIMIT ? dir : "";
+  const folder = path.join(dir, "socket");
+
+  return Buffer.byteLength(path.join(folder, `.s.PGSQL.${port}`)) <= SOCKET_PATH_LIMIT ? folder : "";
 }
