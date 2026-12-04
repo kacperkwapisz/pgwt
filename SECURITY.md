@@ -33,7 +33,8 @@ In scope:
 
 Out of scope, because pgwt is built for disposable development databases and says so in the README:
 
-- The default `postgres`/`postgres` password and `fsync=off`. Servers listen on 127.0.0.1 and a unix socket only.
+- `fsync=off`, and what a client that logged in can do: its role is a superuser, as in the official Docker image.
+  A way to log in to another user's server, or to keep a setting pgwt pins (README › Security), is in scope.
 - Vulnerabilities in Postgres itself. Report those to the
   [PostgreSQL security team](https://www.postgresql.org/support/security/); pgwt picks up fixed builds by pinning
   newer versions.

@@ -14,15 +14,30 @@ section as its GitHub release notes.
   `*_command`, `ssl*`, `archive*`, `restore*`, `*_preload_libraries`, `dynamic_library_path`, `log_directory`, …), so a
   repository's config can't make your Postgres run its commands. A config that set one of them now fails with
   `config_invalid`.
-- **Servers always listen on 127.0.0.1 only.** The address goes on `pg_ctl`'s command line, so neither `pgwt.conf`
-  nor `ALTER SYSTEM` can widen it.
+- **Servers always listen on 127.0.0.1 only.** The address goes on the server's command line, so neither a config
+  file nor `ALTER SYSTEM` can widen it.
 - **A cached Postgres build is checked again before every start**, against pinned hashes of every unpacked file,
   instead of trusting the `.pgwt-sha256` note written at download. The first start in a data folder reads every file
   (0.3–0.5 s for the macOS build); later starts compare inodes, sizes and change times (about 10 ms). A changed build
   is refused with `checksum_mismatch`.
+- **Every server has its own random password** instead of the shared `postgres`/`postgres` default, stored in the
+  instance folder (`password`, mode 0600) and handed out by `pgwt url`, `env` and `exec`. Other programs on the
+  machine can reach 127.0.0.1, so a shared default let any of them into every server. A server from 0.1.0 gets its
+  own on its next start; its URL changes once. `password` in `pgwt.toml` no longer defaults to `postgres` and sets a
+  fixed one only when given. `template.json` no longer records a password.
+- **Settings a client changes don't outlive a restart.** Every start pins the listen address, port, socket folder,
+  `unix_socket_permissions=0700`, `archive_mode=off`, pgwt's `pg_hba.conf` and, on Postgres 17 and later,
+  `allow_alter_system=off` on the server's command line, writes `pg_hba.conf` again and empties
+  `postgresql.auto.conf` (and says what it held). Before, a client's `ALTER SYSTEM` could move the port, open the
+  unix socket to everyone with trust login, or turn on WAL archiving, and it stayed after `pgwt down` and `up`.
+- **The unix socket moved to its own folder**, `<instance>/socket`, which is 0700, as is the socket.
+- **`PGWT_PG_BIN` needs `PGWT_PG_BIN_UNCHECKED=1`**, since pgwt can't check those binaries, and logs that they're
+  unchecked on every use. `pgwt doctor` reports them as a warning.
 - The `initdb` that new servers clone moved from the cache to the data folder, so the cache holds only checked
   binaries and may be read-only. The first `up` after upgrading runs `initdb` once more; the old copies in
   `~/.cache/pgwt/base` can be deleted.
+- Unquoted dotted settings in `pgwt.toml` (`auto_explain.log_min_duration = "1s"`, which TOML reads as a table) are
+  read as the dotted name and checked against the allow-list, instead of failing with "Invalid input".
 - The agent skill moved to `skills/pgwt/SKILL.md`, so `npx skills add kacperkwapisz/pgwt` installs only the skill (8 KB) instead of copying the whole repository.
 
 ## [0.1.0] - 2026-12-04

@@ -122,6 +122,6 @@ not on the message:
 | `download_failed`, `checksum_mismatch`, `unpack_failed` (5) | Check the network and retry once. A checksum mismatch means the download isn't the pinned build: stop and tell the user. `unpack_failed` on Linux: `apt install xz-utils` |
 | `port_taken`, `start_failed`, `initdb_failed`, `stop_failed` (4) | Read `pgwt logs` and `pgwt doctor`; a fixed `port` in `pgwt.toml` may clash with another program |
 | `ports_exhausted` (4) | `pgwt gc --yes` frees the ports of deleted worktrees |
-| `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries |
+| `psql_missing`, `platform_unsupported`, `binaries_invalid` (3) | Install `psql`, or point `PGWT_PG_BIN` at working Postgres binaries (with `PGWT_PG_BIN_UNCHECKED=1`) |
 | `usage`, `unknown_command`, `config_invalid`, `confirmation_required` (2) | Fix the command or `pgwt.toml`; `rm` needs `--yes` |
 | `lock_timeout`, `copy_failed`, `internal` (1) | `lock_timeout`: another pgwt is still working on the same server; check `ps` for a stuck one. Otherwise show the user the message |
