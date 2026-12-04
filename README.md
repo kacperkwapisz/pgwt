@@ -1,6 +1,14 @@
 # pgwt
 
+[![Check](https://github.com/kacperkwapisz/pgwt/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/kacperkwapisz/pgwt/actions/workflows/check.yml)
+[![Latest release](https://img.shields.io/github/v/release/kacperkwapisz/pgwt?sort=semver)](https://github.com/kacperkwapisz/pgwt/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/kacperkwapisz/pgwt)](LICENSE.md)
+
 A Postgres server for every git worktree, running natively on your machine, without Docker.
+
+Each worktree you or a coding agent opens needs its own database, or two branches end up migrating the same schema.
+With Docker that means a container per worktree inside a VM that holds 0.4–2 GB of RAM even while idle. pgwt runs
+Postgres as plain processes instead: about 18 MB per idle server, and no VM.
 
 `pgwt up` in a worktree starts that worktree's own Postgres 17 or 18 on 127.0.0.1 and prints its URL. The data
 lives in `~/.local/share/pgwt`, outside the repo. A new worktree gets a fresh server in about 0.2 s, or a copy of a
@@ -17,10 +25,9 @@ $ pgwt exec -- bun run test        # DATABASE_URL is set for the command
 
 It's meant for development and tests, where the data is disposable. Don't run production on it.
 
-## Why
+## Compared with Docker
 
-Five projects on one Mac each ran a Postgres container in Docker. Every worktree an agent opened wanted its
-own database, and the Docker VM held 0.4–2 GB of RAM whether or not anything used it. A
+pgwt started on a Mac where five projects each ran a Postgres container in Docker. A
 [benchmark on that Mac](docs/benchmark-2026-12-04.md) compared the official `postgres:17-alpine` image with the same
 Postgres run natively from portable builds:
 
@@ -242,7 +249,9 @@ postgres`, wiring `DATABASE_URL`, building templates for seeded test databases, 
 ## Development
 
 `bun install`, then `bun run check` (lint, typecheck and the tests, which start real Postgres servers) and
-`bun run build` (the four binaries in `dist/`). `bun run bench` measures a built binary. See [`AGENTS.md`](AGENTS.md).
+`bun run build` (the four binaries in `dist/`). `bun run bench` measures a built binary.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) covers the tests, commit style and releases, and [`CHANGELOG.md`](CHANGELOG.md)
+lists what changed in each version. Report security problems privately, as [`SECURITY.md`](SECURITY.md) describes.
 
 ## License
 
