@@ -28,7 +28,7 @@ describe("doctor", () => {
     expect(code).toBe(0);
     expect(report.ok).toBe(true);
     expect(statuses(named(report, "platform"))).toEqual(["ok"]);
-    expect(named(report, "binaries")[0]?.message).toContain("matches the pinned one");
+    expect(named(report, "binaries")[0]?.message).toContain("match the pinned ones");
     expect(named(report, "instance")[0]?.message).toContain("pgwt up creates one");
   });
 

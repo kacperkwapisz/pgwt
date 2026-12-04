@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { binariesDir, ensureBinaries, installedChecksum, majorOf, PINNED, PLATFORMS, postgresVersion, resolveVersion } from "./binaries.ts";
+import { binariesDir, ensureBinaries, installedChecksum, majorOf, PINNED_TREES, PLATFORMS, postgresVersion, resolveVersion, verifyCached } from "./binaries.ts";
 import { ConfigFile, loadConfig, type Config } from "./config.ts";
 import { inCi, type Context } from "./context.ts";
 import { describeError, type ErrorCode } from "./errors.ts";
@@ -74,17 +74,18 @@ function downloadedCheck(version: string, env: Env) {
   const reinstall = `rm -rf ${dir} && pgwt install ${version}`;
 
   if (!recorded) return warn({ name: "binaries", message: `Postgres ${version} isn't downloaded yet; the first pgwt up downloads it (14–71 MB)`, fix: `pgwt install ${version}` });
-  const pinned = PINNED.get(version)?.get(platform);
-
-  if (pinned && recorded !== pinned) return fail({ name: "binaries", message: `The cached Postgres ${version} was installed from a download with SHA-256 ${recorded}, not the pinned ${pinned}`, fix: reinstall, code: "checksum_mismatch" });
+  const pinned = PINNED_TREES.get(version)?.get(platform);
 
   try {
+    verifyCached(version, platform, env);
     postgresVersion(path.join(dir, "bin"));
   } catch (cause) {
-    return fail({ name: "binaries", message: messageOf(cause), fix: reinstall, code: "binaries_invalid" });
+    const { json } = describeError(cause);
+
+    return fail({ name: "binaries", message: json.error, fix: reinstall, code: json.code === "internal" ? "binaries_invalid" : json.code });
   }
 
-  return ok("binaries", `Postgres ${version} in ${dir}, ${pinned ? "SHA-256 matches the pinned one" : "not pinned; checked against Maven Central's SHA-256 when downloaded"}`);
+  return ok("binaries", `Postgres ${version} in ${dir}, ${pinned ? "its files match the pinned ones" : "not pinned; its files match what was unpacked from a download checked against Maven Central's SHA-256"}`);
 }
 
 function binariesCheck(config: Config, env: Env) {
