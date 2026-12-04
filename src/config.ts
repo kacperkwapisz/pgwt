@@ -1,0 +1,138 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { z } from "zod";
+
+import type { Env } from "./paths.ts";
+
+/** Config file names pgwt looks for in the worktree root, in this order. */
+export const CONFIG_FILES = ["pgwt.toml", ".pgwt.toml", ".pgwt.json"];
+
+
+const DURATION = /^(?<amount>\d+(?:\.\d+)?)\s*(?<unit>ms|s|m|h)?$/u;
+
+const UNIT_MS = new Map([
+  ["ms", 1],
+  ["s", 1000],
+  ["m", 60_000],
+  ["h", 3_600_000],
+]);
+
+/** Milliseconds in a duration such as `15m`, `90s`, `1h` or `0` (a bare number is minutes). */
+export function parseDuration(text: string) {
+  const match = DURATION.exec(text.trim());
+
+  if (!match?.groups) throw new Error(`"${text}" isn't a duration; write it like 15m, 90s, 1h or 0`);
+
+  return Math.round(Number(match.groups.amount) * (UNIT_MS.get(match.groups.unit ?? "m") ?? 60_000));
+}
+
+const Duration = z.union([z.number().nonnegative(), z.string()]).transform((value, context) => {
+  try {
+    return parseDuration(String(value));
+  } catch (cause) {
+    context.addIssue({ code: "custom", message: cause instanceof Error ? cause.message : String(cause) });
+
+    return z.NEVER;
+  }
+});
+
+const Name = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/iu, "use letters, digits, dashes and underscores");
+const Identifier = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/u, "use lowercase letters, digits and underscores");
+const Version = z.union([z.number().int(), z.string()]).transform(String).pipe(z.string().regex(/^\d+(?:\.\d+\.\d+)?$/u, "use a major version like 17 or a full one like 17.12.0"));
+const Setting = z.union([z.string(), z.number(), z.boolean()]);
+const Command = z.union([z.string().min(1), z.array(z.string()).min(1)]);
+
+const Template = z.strictObject({
+  command: Command,
+  files: z.array(z.string()).default([]),
+});
+
+/** What a `pgwt.toml` or `.pgwt.json` may contain. */
+export const ConfigFile = z.strictObject({
+  version: Version.default("17"),
+  port: z.number().int().min(1024).max(65_535).optional(),
+  database: Identifier.default("postgres"),
+  user: Identifier.default("postgres"),
+  password: z.string().min(1).default("postgres"),
+  locale: z.string().default("C"),
+  idle_timeout: Duration.default(15 * 60_000),
+  template: Name.optional(),
+  env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/u)).min(1).default(["DATABASE_URL"]),
+  settings: z.record(z.string().regex(/^[a-z_][a-z0-9_.]*$/u), Setting).default({}),
+  templates: z.record(Name, Template).default({}),
+});
+
+/** A parsed config, with defaults filled in and environment overrides applied. */
+export type Config = z.output<typeof ConfigFile> & { file: string | null };
+
+/** A template's command and the files whose contents decide when it's out of date. */
+export type TemplateSpec = z.output<typeof Template>;
+
+/** Postgres settings every pgwt server starts with. `settings` in the config overrides any of them. */
+export const DEFAULT_SETTINGS = {
+  listen_addresses: "127.0.0.1",
+  max_connections: 100,
+  shared_buffers: "16MB",
+  fsync: "off",
+  synchronous_commit: "off",
+  full_page_writes: "off",
+  wal_level: "minimal",
+  max_wal_senders: 0,
+  max_wal_size: "64MB",
+  min_wal_size: "32MB",
+  autovacuum: "off",
+  timezone: "UTC",
+  log_timezone: "UTC",
+} satisfies Record<string, string | number>;
+
+function readConfigFile(file: string) {
+  const text = readFileSync(file, "utf8");
+
+  try {
+    return file.endsWith(".json") ? JSON.parse(text) : Bun.TOML.parse(text);
+  } catch (cause) {
+    throw new Error(`${file} doesn't parse: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
+
+/** The config of a worktree: its config file (if any), defaults, then `PGWT_PG_VERSION`, `PGWT_PORT` and `PGWT_IDLE_TIMEOUT`. */
+export function loadConfig(root: string, env: Env) {
+  const file = CONFIG_FILES.map((name) => path.join(root, name)).find((candidate) => existsSync(candidate)) ?? null;
+  const raw = file ? readConfigFile(file) : {};
+  const parsed = ConfigFile.safeParse(raw);
+
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "(top level)"}: ${issue.message}`);
+
+    throw new Error(`${file ?? "config"} isn't valid:\n  ${issues.join("\n  ")}`);
+  }
+
+  const config: Config = { ...parsed.data, file };
+
+  if (env.PGWT_PG_VERSION) config.version = Version.parse(env.PGWT_PG_VERSION);
+
+  if (env.PGWT_PORT) config.port = z.coerce.number().int().min(1024).max(65_535).parse(env.PGWT_PORT);
+
+  if (env.PGWT_IDLE_TIMEOUT) config.idle_timeout = parseDuration(env.PGWT_IDLE_TIMEOUT);
+
+  return config;
+}
+
+/** A setting's value as `postgresql.conf` writes it. */
+export function quoteSetting(value: string | number | boolean) {
+  if (value === true) return "on";
+
+  if (value === false) return "off";
+
+  return `'${String(value).replaceAll("\\", String.raw`\\`).replaceAll("'", "''")}'`;
+}
+
+/** The `pgwt.conf` that a server's `postgresql.conf` includes: defaults, the config's settings, then port and socket. */
+export function renderSettings(config: Config, port: number, socketDir: string) {
+  const merged = new Map<string, string | number | boolean>([...Object.entries(DEFAULT_SETTINGS), ...Object.entries(config.settings), ["port", port], ["unix_socket_directories", socketDir]]);
+
+  const lines = [...merged].map(([key, value]) => `${key} = ${quoteSetting(value)}`);
+
+  return `# Written by pgwt on every start. Change settings in pgwt.toml instead.\n${lines.join("\n")}\n`;
+}

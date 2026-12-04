@@ -1,0 +1,42 @@
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import type { Binaries } from "./binaries.ts";
+import type { Context } from "./context.ts";
+import { withLock } from "./lock.ts";
+import { cacheRoot, shortHash } from "./paths.ts";
+import { initdb } from "./server.ts";
+
+/**
+ * A freshly initialised data folder for this Postgres version, user, password and locale, made once with `initdb`
+ * (in the cache, next to the binaries) and cloned for every new server. Cloning takes about 0.1 s where `initdb` takes
+ * 1–2 s, and far longer on a busy disk.
+ */
+export async function ensureBase(context: Context, binaries: Binaries) {
+  const { user, password, locale } = context.config;
+  const key = shortHash(JSON.stringify({ bin: binaries.bin, version: binaries.version, user, password, locale }), 12);
+  const dir = path.join(cacheRoot(context.env), "base", `${binaries.version}-${key}`);
+  const dataDir = path.join(dir, "data");
+  const marker = path.join(dir, "complete");
+
+  if (existsSync(marker)) return dataDir;
+
+  await withLock(`${dir}.lock`, () => {
+    if (existsSync(marker)) return;
+    const staging = `${dir}.staging-${process.pid}`;
+
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+
+    try {
+      initdb({ bin: binaries.bin, dataDir: path.join(staging, "data"), user, password, locale, env: context.env });
+      writeFileSync(path.join(staging, "complete"), `${new Date().toISOString()}\n`);
+      rmSync(dir, { recursive: true, force: true });
+      renameSync(staging, dir);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  }, { onWait: () => context.log(`Waiting for another pgwt to finish initdb for Postgres ${binaries.version}`) });
+
+  return dataDir;
+}

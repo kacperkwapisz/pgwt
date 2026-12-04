@@ -1,0 +1,190 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { withLock } from "./lock.ts";
+import { cacheRoot, type Env } from "./paths.ts";
+import { readZipEntry } from "./zip.ts";
+
+/** Platforms pgwt has Postgres builds for, as `<os>-<arch>`. */
+export const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"] as const;
+
+/** One of `PLATFORMS`. */
+export type Platform = (typeof PLATFORMS)[number];
+
+const MAVEN_ARCH = new Map<Platform, string>([
+  ["darwin-arm64", "darwin-arm64v8"],
+  ["darwin-x64", "darwin-amd64"],
+  ["linux-x64", "linux-amd64"],
+  ["linux-arm64", "linux-arm64v8"],
+]);
+
+/**
+ * SHA-256 of each `embedded-postgres-binaries` jar pgwt ships with, checked against Maven Central's own `.sha256`
+ * files when they were added. A download that doesn't match is refused.
+ */
+export const PINNED = new Map<string, Map<Platform, string>>([
+  [
+    "17.12.0",
+    new Map<Platform, string>([
+      ["darwin-arm64", "31fcf0b329fa909e050c1bc615bdb0fd6180add1043c2612f5acd5a086449c0b"],
+      ["darwin-x64", "aa639f96ffc1358a6191364835d93a8739289cee01d95ff1eab54ffe365625a8"],
+      ["linux-x64", "7a8951dc117490f2d4161600836c8b1055306aff86e0a472aad55457651e5cbd"],
+      ["linux-arm64", "b1b880df7027b711852b6fb64d8ceb4d149e1d02bc5fc7665b6af881c64d0fdc"],
+    ]),
+  ],
+  [
+    "18.7.0",
+    new Map<Platform, string>([
+      ["darwin-arm64", "42b3812af4fd991ba3b06378590069b082a5912c77ee35b54b25800fcfc52af1"],
+      ["darwin-x64", "b30057b89dcf6d9c45b22d1f9acddd1a0c8999193d00e7fad8058b6863c6620b"],
+      ["linux-x64", "10a1954a80519c634b59a9c452c3a4c5ea24c409fa0a65ba28b76f36157edecc"],
+      ["linux-arm64", "762b7e43792918748e1e19c027f3ea2b294e8574c58a110faeef0e239affac0f"],
+    ]),
+  ],
+]);
+
+/** The full version a major version resolves to. */
+export const LATEST = new Map([
+  ["17", "17.12.0"],
+  ["18", "18.7.0"],
+]);
+
+/** This machine's platform, or an error naming the ones pgwt supports. */
+export function currentPlatform() {
+  const name = `${process.platform}-${process.arch}`;
+  const platform = PLATFORMS.find((candidate) => candidate === name);
+
+  if (!platform) throw new Error(`pgwt has no Postgres build for ${name}; it supports ${PLATFORMS.join(", ")}. Set PGWT_PG_BIN to a folder with initdb, pg_ctl and postgres to use your own.`);
+
+  return platform;
+}
+
+/** `17` → `17.12.0`; a full version stays as it is. */
+export function resolveVersion(spec: string) {
+  if (/^\d+\.\d+\.\d+$/u.test(spec)) return spec;
+  const full = LATEST.get(spec);
+
+  if (!full) throw new Error(`pgwt pins Postgres ${[...LATEST.keys()].join(" and ")}; for another major, set version to a full one like 19.0.0 (checked against Maven Central's checksum)`);
+
+  return full;
+}
+
+/** The Maven Central URL of the zonky jar for a version and platform. */
+export function jarUrl(version: string, platform: Platform, env: Env) {
+  const artifact = `embedded-postgres-binaries-${MAVEN_ARCH.get(platform) ?? platform}`;
+  const base = env.PGWT_MAVEN_URL ?? "https://repo1.maven.org/maven2";
+
+  return `${base}/io/zonky/test/postgres/${artifact}/${version}/${artifact}-${version}.jar`;
+}
+
+/** Postgres server binaries: the folder holding `initdb`, `pg_ctl` and `postgres`, and their version. */
+export type Binaries = { bin: string; version: string; source: "download" | "PGWT_PG_BIN" };
+
+function postgresVersion(bin: string) {
+  const run = spawnSync(path.join(bin, "postgres"), ["--version"], { encoding: "utf8" });
+  const match = /\(PostgreSQL\)\s+(?<version>\d+(?:\.\d+)*)/u.exec(run.stdout);
+
+  if (run.status !== 0 || !match?.groups?.version) throw new Error(`${path.join(bin, "postgres")} --version failed: ${run.stderr.trim() || run.stdout.trim()}`);
+
+  return match.groups.version;
+}
+
+/** The major version of a Postgres version string (`17.12.0` → 17, `9.6.24` → 9). */
+export function majorOf(version: string) {
+  return Number(version.split(".")[0]);
+}
+
+type DownloadJob = { version: string; platform: Platform; target: string; env: Env; log: (line: string) => void };
+
+async function expectedChecksum(job: DownloadJob, url: string) {
+  const { version, platform, log } = job;
+  const pinned = PINNED.get(version)?.get(platform);
+
+  if (pinned) return pinned;
+  log(`Postgres ${version} isn't pinned in this pgwt; checking it against Maven Central's published SHA-256 instead`);
+  const response = await fetch(`${url}.sha256`);
+
+  if (!response.ok) throw new Error(`No Postgres ${version} build for ${platform} on Maven Central (${response.status} for ${url}.sha256)`);
+
+  return (await response.text()).trim().split(/\s+/u)[0] ?? "";
+}
+
+async function download(job: DownloadJob) {
+  const { version, platform, target, env, log } = job;
+  const url = jarUrl(version, platform, env);
+  const expected = await expectedChecksum(job, url);
+
+  log(`Downloading Postgres ${version} for ${platform} from Maven Central (once per version)`);
+  const response = await fetch(url);
+
+  if (!response.ok) throw new Error(`Couldn't download ${url}: ${response.status} ${response.statusText}`);
+  const jar = new Uint8Array(await response.arrayBuffer());
+  const actual = createHash("sha256").update(jar).digest("hex");
+
+  if (actual !== expected) throw new Error(`The download of Postgres ${version} for ${platform} doesn't match its checksum (expected ${expected}, got ${actual}); nothing was installed`);
+  const staging = `${target}.partial-${process.pid}`;
+  const archive = `${staging}.txz`;
+
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  writeFileSync(archive, readZipEntry(jar, ".txz"));
+
+  try {
+    const untar = spawnSync("tar", ["-xJf", archive, "-C", staging], { encoding: "utf8" });
+
+    if (untar.status !== 0) throw new Error(`Couldn't unpack Postgres: tar needs xz (apt install xz-utils, dnf install xz). ${untar.stderr.trim()}`);
+    writeFileSync(path.join(staging, ".pgwt-sha256"), `${actual}\n`);
+    rmSync(target, { recursive: true, force: true });
+    renameSync(staging, target);
+  } finally {
+    rmSync(archive, { force: true });
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Postgres binaries for `spec` (a major or full version): `PGWT_PG_BIN` when set, else the cached download in
+ * `~/.cache/pgwt/<version>/<platform>`, downloaded and checked on first use.
+ */
+export async function ensureBinaries(spec: string, env: Env, log: (line: string) => void) {
+  if (env.PGWT_PG_BIN) {
+    const bin = path.resolve(env.PGWT_PG_BIN);
+
+    for (const tool of ["initdb", "pg_ctl", "postgres"]) {
+      if (!existsSync(path.join(bin, tool))) throw new Error(`PGWT_PG_BIN is ${bin}, which has no ${tool}`);
+    }
+
+    return { bin, version: postgresVersion(bin), source: "PGWT_PG_BIN" } satisfies Binaries;
+  }
+
+  const version = resolveVersion(spec);
+  const platform = currentPlatform();
+  const target = path.join(cacheRoot(env), version, platform);
+  const complete = () => existsSync(path.join(target, ".pgwt-sha256"));
+
+  if (!complete()) {
+    await withLock(`${target}.lock`, async () => {
+      if (!complete()) await download({ version, platform, target, env, log });
+    }, { timeoutMs: 600_000, onWait: () => log(`Waiting for another pgwt to finish downloading Postgres ${version}`) });
+  }
+
+  const bin = path.join(target, "bin");
+
+  return { bin, version, source: "download" } satisfies Binaries;
+}
+
+/** Runs each binary once with `--version`, so the first real start doesn't pay for the OS scanning new binaries. */
+export function warmUp(binaries: Binaries) {
+  for (const tool of ["initdb", "pg_ctl"]) spawnSync(path.join(binaries.bin, tool), ["--version"]);
+
+  return postgresVersion(binaries.bin);
+}
+
+/** The SHA-256 recorded when a cached download was installed, or null. */
+export function installedChecksum(version: string, env: Env) {
+  const file = path.join(cacheRoot(env), version, currentPlatform(), ".pgwt-sha256");
+
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
+}
