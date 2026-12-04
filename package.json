@@ -1,0 +1,45 @@
+{
+  "name": "pgwt",
+  "version": "0.1.0",
+  "description": "One native Postgres server per git worktree, without Docker",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": "github:kacperkwapisz/pgwt",
+  "scripts": {
+    "pgwt": "bun src/cli.ts",
+    "lint": "NODE_OPTIONS=--import=./tools/oxlint/typescript-plugins.ts oxlint",
+    "typecheck": "bun tools/typecheck.ts",
+    "test": "bun tools/test-binaries.ts && bun tools/temp-home.ts bun test --parallel${TEST_WORKERS:+=$TEST_WORKERS} --randomize",
+    "check": "bun tools/check.ts",
+    "check:changed": "bun tools/check.ts --changed",
+    "build": "bun tools/build.ts",
+    "bench": "bun tools/bench.ts",
+    "prepare": "bun tools/hk.ts"
+  },
+  "checks": {
+    "baseBranch": "main",
+    "heavy": {
+      "pgwt": 4
+    },
+    "runtimeInputs": {
+      "pgwt": ["install.sh"]
+    },
+    "rerunEverything": []
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@interfere/landmines": "0.1.1",
+    "@oxlint/plugins": "1.94.0",
+    "@types/bun": "1.4.5",
+    "amaro": "1.3.0",
+    "concurrently": "10.0.7",
+    "oxlint": "1.94.0",
+    "oxlint-plugin-anti-slop": "github:dmmulroy/anti-slop#13909c9e07590f5a85d93c62712259fe14a883f7"
+  },
+  "overrides": {
+    "@oxlint/plugins": "1.94.0"
+  }
+}

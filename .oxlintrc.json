@@ -1,0 +1,112 @@
+{
+  // One config for oxlint (and bun lint, once a stable Bun ships it). Every category is on as an error; a rule is off
+  // only with its reason next to it. Add "react", "react-perf", "jsx-a11y" or "nextjs" to plugins when the repo has them.
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "jsdoc", "node", "promise", "vitest"],
+  "categories": { "correctness": "error", "suspicious": "error", "pedantic": "error", "perf": "error", "style": "error", "restriction": "error", "nursery": "error" },
+  "jsPlugins": [
+    { "name": "anti-slop", "specifier": "oxlint-plugin-anti-slop" },
+    { "name": "landmines-testing", "specifier": "@interfere/landmines/testing" },
+    { "name": "landmines-style", "specifier": "@interfere/landmines/style" },
+    { "name": "landmines-structure", "specifier": "@interfere/landmines/structure" },
+    { "name": "landmines-types", "specifier": "@interfere/landmines/types" }
+  ],
+  "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/build/**", "**/coverage/**"],
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "anti-slop/no-array-filter-map": "error",
+    "anti-slop/no-reduce-accumulator-copy": "error",
+    "anti-slop/no-chained-type-assertions": "error",
+    "anti-slop/no-conditional-empty-object-spread": "error",
+    "anti-slop/no-known-value-widening": "error",
+    "anti-slop/no-module-mocking": "error",
+    "anti-slop/no-object-parameters": "error",
+    "anti-slop/no-reflect-apply": "error",
+    "anti-slop/no-reflect-get": "error",
+    "anti-slop/no-runtime-typeof": "error",
+    "anti-slop/no-shape-in-symbol-names": "error",
+    "anti-slop/no-unknown-parameters": "error",
+    "anti-slop/no-unknown-returns": "error",
+    "anti-slop/no-unknown-type-aliases": "error",
+    "anti-slop/no-unsafe-dictionary-type": "error",
+    "anti-slop/no-widen-then-assert": "error",
+    "anti-slop/require-readable-spacing": "error",
+    "anti-slop/require-safety-comment-for-type-assertion": "error",
+    "landmines-testing/no-fixed-sleep": "error",
+    "landmines-testing/no-flake-masking": "error",
+    "landmines-testing/no-test-doubles": "error",
+    "landmines-testing/no-unsignaled-poll": "error",
+    "landmines-testing/strict-msw": "error",
+    "landmines-style/no-comments": "error",
+    "landmines-structure/colocated-tests": "error",
+    "landmines-structure/package-exports": "error",
+    "landmines-structure/test-file-names": "error",
+    "landmines-types/no-explicit-return-types": "error",
+
+    // Off: contradicts a rule that's on (landmines-types/no-explicit-return-types; vitest/prefer-called-times).
+    "typescript/explicit-function-return-type": "off",
+    "typescript/explicit-module-boundary-types": "off",
+    "vitest/prefer-called-once": "off",
+    // Off: asks every test for its own timeout; tests keep the runner's default and never raise it.
+    "vitest/require-test-timeout": "off",
+    // Off: TypeScript's typecheck already reports undefined names, with the types this rule can't see.
+    "no-undef": "off",
+    // Off: TSDoc on TypeScript; the signature carries the parameters and the return type.
+    "jsdoc/require-param": "off",
+    "jsdoc/require-returns": "off",
+    // Off: false positives; it reports top-level code in files that aren't tests.
+    "vitest/require-hook": "off",
+    // Off: undefined is meaningful here (optional fields, compact()); errors are named cause, as anti-slop allows.
+    "no-undefined": "off",
+    "unicorn/catch-error-name": "off",
+    // Off: restricts language features for old targets; this code runs on current Bun and Node.
+    "oxc/no-async-await": "off",
+    "oxc/no-optional-chaining": "off",
+    "oxc/no-rest-spread-properties": "off",
+    "import/no-nodejs-modules": "off",
+    // Off: one side of a pair; named exports are the convention (import/no-default-export decides the other side).
+    "import/no-named-export": "off",
+    "import/prefer-default-export": "off",
+    "import/group-exports": "off",
+    "import/exports-last": "off",
+    // Off: opinionated styles (oxlint's docs call them that); turning one on means rewriting most files.
+    "one-var": "off",
+    "no-magic-numbers": "off",
+    "sort-keys": "off",
+    "curly": "off",
+    "no-ternary": "off",
+    "func-style": "off",
+    "sort-imports": "off",
+    "id-length": "off",
+    "unicorn/no-null": "off",
+    "unicorn/no-await-expression-member": "off",
+    "node/no-sync": "off",
+    "import/consistent-type-specifier-style": "off",
+    "promise/prefer-await-to-then": "off",
+    "vitest/max-expects": "off",
+    "vitest/prefer-expect-assertions": "off",
+    // Off: size limits with no agreed number.
+    "max-statements": "off",
+    "unicorn/max-nested-calls": "off",
+    // Off: pgwt polls (postmaster.pid, locks, the idle watcher) and probes ports in order; each step must wait for the
+    // one before it, so awaiting in a loop is the point.
+    "no-await-in-loop": "off",
+    // Option: data shapes stay type aliases, so they're assignable to the JSON that --json prints (interfaces aren't).
+    "typescript/consistent-type-definitions": ["error", "type"],
+    // Option: node: built-ins count too, and a command module wires several of them to pgwt's own modules; 14 still
+    // flags a grab-bag file.
+    "import/max-dependencies": ["error", { "max": 14 }]
+  },
+  "overrides": [
+    {
+      // Command-line scripts print, read the environment, exit with a status and await at the top level.
+      "files": ["tools/**", "scripts/**"],
+      "rules": { "no-console": "off", "node/no-process-env": "off", "unicorn/no-process-exit": "off", "node/no-top-level-await": "off" }
+    },
+    {
+      // A describe callback holds a file's tests, and the sandbox hands the test process's environment to the CLI it spawns.
+      "files": ["**/*.test.ts", "**/*.test-utils.ts"],
+      "rules": { "max-lines-per-function": "off", "node/no-process-env": "off" }
+    }
+  ]
+}

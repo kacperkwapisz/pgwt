@@ -1,0 +1,8 @@
+[install]
+linker = "isolated"
+# One copy of each package per machine, linked into every checkout and worktree. CI turns it off with
+# BUN_INSTALL_GLOBAL_STORE=0.
+globalStore = true
+
+[test]
+preload = ["./tools/test-home-guard.ts"]

@@ -1,0 +1,46 @@
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+
+// Git hooks. `bun install` puts hk in place (tools/hk.ts, the root "prepare" script) and installs them.
+
+local lint = new Step {
+  glob = List("**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.mjs")
+  check = "bun run lint --no-error-on-unmatched-pattern {{files}}"
+}
+
+local format = new Step {
+  glob = List("**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.mjs", "**/*.json", "**/*.css", "**/*.md")
+  exclude = List("**/bun.lock")
+  check = "bun fmt --check --no-script {{files}}"
+  fix = "bun fmt --no-script {{files}}"
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["lint"] = lint
+    }
+  }
+  // What CI runs on a push: lint, and the typechecks and tests the unpushed commits can reach.
+  ["pre-push"] {
+    steps {
+      ["check"] {
+        check = "CHECK_SINCE=${CHECK_SINCE:-origin/main} bun run check:changed"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["lint"] = lint
+      ["format"] = format
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ["lint"] = lint
+      ["format"] = format
+    }
+  }
+}
