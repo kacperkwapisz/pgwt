@@ -1,0 +1,5 @@
+# Text files are stored with LF. Shell scripts keep LF in every checkout, Windows included: with CRLF,
+# `curl … | sh` and the release workflow's smoke test fail on the first line.
+* text=auto
+*.sh text eol=lf
+install.sh text eol=lf

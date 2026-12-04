@@ -1,0 +1,15 @@
+# Two spaces, LF and UTF-8, which every tracked file already uses. New lines in code and docs wrap at 120.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+max_line_length = 120
+
+# Two trailing spaces are a line break in Markdown.
+[*.md]
+trim_trailing_whitespace = false
