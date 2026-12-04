@@ -48,7 +48,7 @@ rules ask for: comments only as TSDoc on exported API, no explicit return types,
   `chore:`, `ci:`, `perf:`, `refactor:`, `test:`.
 - Keep a pull request to one change, with tests for new behavior. Run `bun run check` before you push.
 - Add a line to the top section of [`CHANGELOG.md`](CHANGELOG.md) for anything a user would notice.
-- When a command, flag, error code or config key changes, update `README.md`, and `SKILL.md` if agents use it.
+- When a command, flag, error code or config key changes, update `README.md`, and `skills/pgwt/SKILL.md` if agents use it.
 
 ## Releases
 

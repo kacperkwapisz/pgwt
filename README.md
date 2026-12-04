@@ -242,7 +242,7 @@ directly.
 
 ## For agents
 
-[`SKILL.md`](SKILL.md) teaches a coding agent when to use pgwt in any Postgres project: replacing `docker run
+[`skills/pgwt/SKILL.md`](skills/pgwt/SKILL.md) teaches a coding agent when to use pgwt in any Postgres project: replacing `docker run
 postgres`, wiring `DATABASE_URL`, building templates for seeded test databases, cleaning up and CI. Install it with
 `npx skills add kacperkwapisz/pgwt`.
 

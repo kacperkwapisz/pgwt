@@ -4,6 +4,12 @@ pgwt's notable changes, newest first, in the [Keep a Changelog](https://keepacha
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The release workflow publishes each version's
 section as its GitHub release notes.
 
+## [Unreleased]
+
+### Changed
+
+- The agent skill moved to `skills/pgwt/SKILL.md`, so `npx skills add kacperkwapisz/pgwt` installs only the skill (8 KB) instead of copying the whole repository.
+
 ## [0.1.0] - 2026-12-04
 
 The first release.

@@ -1,7 +1,7 @@
 # pgwt
 
 One native Postgres server per git worktree. TypeScript on Bun, shipped as `bun build --compile` binaries (not an npm
-package). `README.md` is for people; `SKILL.md` teaches agents to use pgwt in other repos; `src/README.md` explains how
+package). `README.md` is for people; `skills/pgwt/SKILL.md` teaches agents to use pgwt in other repos; `src/README.md` explains how
 the code fits together and why.
 
 ## Checks
