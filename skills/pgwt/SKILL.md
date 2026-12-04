@@ -48,6 +48,10 @@ database = "app"                              # created on first start; default 
 env = ["DATABASE_URL", "TEST_DATABASE_URL"]   # variables exec and env set
 ```
 
+`[settings]` takes only settings that tune a local server (memory, connections, timeouts, logging, the planner); pgwt
+refuses anything that runs commands, listens beyond 127.0.0.1, loads libraries other than `pg_stat_statements` and
+`auto_explain`, or names files, with `config_invalid` and the setting's name. Don't try to work around that.
+
 Replacing Docker: change the repo's docs (AGENTS.md, README) from `docker run … postgres` to the pgwt command, give
 `pgwt.toml` the database name the old URL used, and remove the container only when the user agrees.
 

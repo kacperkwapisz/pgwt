@@ -168,14 +168,25 @@ idle_timeout = "15m"      # "0" never stops the server
 env = ["DATABASE_URL", "TEST_DATABASE_URL"]   # variables `env` and `exec` set
 template = "seeded"       # what new worktrees and `reset` start from
 
-[settings]                # anything postgresql.conf takes; these override pgwt's defaults
+[settings]                # Postgres settings from pgwt's allow-list; these override pgwt's defaults
 shared_buffers = "64MB"
 log_min_duration_statement = 200
 ```
 
+`settings` takes the Postgres settings that only tune a local server: memory (`shared_buffers`, `work_mem`, …),
+connections, timeouts, time zone and date formats, logging verbosity (`log_statement`, `log_min_duration_statement`,
+…), the planner (`random_page_cost`, `enable_*`, …), WAL sizes, `shared_preload_libraries` with `pg_stat_statements`
+and `auto_explain`, and those two extensions' own settings (`"pg_stat_statements.track" = "all"`). Anything that runs a
+command, opens a listener, loads another library or names a file is refused with `config_invalid` and the setting's
+name: `listen_addresses`, every `*_command`, `ssl*`, `archive*`, `restore*`, `local_preload_libraries`,
+`session_preload_libraries`, `dynamic_library_path`, `log_directory` and the like. A `pgwt.toml` comes with the repo,
+so a repo you clone can't make your Postgres run its commands or listen beyond 127.0.0.1. The full list is
+`ALLOWED_SETTINGS` in `src/settings.ts`; open an issue for one you need.
+
 pgwt's defaults for a disposable dev server: `fsync=off`, `synchronous_commit=off`, `full_page_writes=off`,
 `wal_level=minimal`, `max_wal_senders=0`, `max_wal_size=64MB`, `min_wal_size=32MB`, `autovacuum=off`,
-`shared_buffers=16MB`, `max_connections=100`, `timezone=UTC`, `log_timezone=UTC`, `listen_addresses=127.0.0.1`. Data is
+`shared_buffers=16MB`, `max_connections=100`, `timezone=UTC`, `log_timezone=UTC`. Servers always listen on 127.0.0.1
+only: pgwt passes it on `pg_ctl`'s command line, which wins over every config file and `ALTER SYSTEM`. Data is
 created with `initdb -E UTF8 --locale=C --no-sync`, password auth over TCP and trust over the unix socket, as in the
 official Docker image.
 
@@ -208,13 +219,17 @@ run the exact image production runs.
   macOS ones are EDB's signed builds). They include contrib (`pg_trgm`, `btree_gin`, `pgcrypto`, `uuid-ossp`,
   `hstore`, `citext` and 55 more) and ICU. pgwt pins the SHA-256 of each one it uses and refuses a download that
   doesn't match. They're cached in `~/.cache/pgwt/<version>/<platform>`: about 300 MB unpacked on macOS (universal
-  arm64 and x86_64 binaries), 60 MB on Linux.
+  arm64 and x86_64 binaries), 60 MB on Linux. pgwt also pins the hash of every unpacked file and checks the cached
+  build against it before each start, so a cache someone else can write (a shared or synced folder) can't swap in a
+  changed `postgres` or library: the first start in a data folder reads every file (0.3–0.5 s for the 300 MB macOS
+  build), later ones compare only the files' inodes, sizes and change times with what it noted then (about 10 ms). The
+  cache may be read-only.
 - One server per worktree: the worktree is `git rev-parse --show-toplevel` (or the current folder outside git).
   Its data goes in `~/.local/share/pgwt/instances/<name>-<hash>/`, and its port is 55000 plus a hash of its path, moved
   to the next free one when taken. Servers are started with `pg_ctl`, so they don't belong to any pgwt process, under a
   file lock, so three `pgwt up` at once give one server.
-- Fast new servers: pgwt runs `initdb` once per Postgres version and clones that folder (or a template) for every
-  new worktree.
+- Fast new servers: pgwt runs `initdb` once per Postgres version and data folder and clones that folder (or a
+  template) for every new worktree.
 - Idle stop: `pgwt up` starts one background `pgwt watch` per machine (29 MB). Every minute it counts the client
   connections on each server and stops a server that had none for 15 minutes. It exits when no server runs, so with
   everything stopped no pgwt process is running. There's nothing to install with launchd or systemd.

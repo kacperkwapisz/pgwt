@@ -7,10 +7,11 @@ script reads goes to stdout; `--json` turns it into JSON.
 ## Files on disk
 
 ```
-~/.cache/pgwt/                       $PGWT_CACHE_DIR, else $XDG_CACHE_HOME/pgwt
-  17.12.0/darwin-arm64/{bin,lib,share}   Postgres, unpacked from the zonky jar
-  base/17.12.0-<hash>/data           one initdb per version, user, password and locale
+~/.cache/pgwt/                       $PGWT_CACHE_DIR, else $XDG_CACHE_HOME/pgwt; may be read-only
+  17.12.0/darwin-arm64/{bin,lib,share}   Postgres, unpacked from the zonky jar, with .pgwt-sha256 and .pgwt-tree
 ~/.local/share/pgwt/                 $PGWT_DATA_DIR, else $XDG_DATA_HOME/pgwt
+  base/17.12.0-<hash>/data           one initdb per version, user, password and locale
+  verified/17.12.0-<platform>.json   the build's tree hash and the fingerprint of its files when it last matched
   instances/<slug>-<hash>/           one per worktree: data/, instance.json, postgres.log, the unix socket
   templates/<repo>/<name>/<key>/     data/ and template.json
   locks/                             flock files: one per instance, ports.lock, watch.lock
@@ -33,6 +34,19 @@ signed builds (universal arm64 + x86_64); all four platforms include contrib (`p
   checked against Maven Central's own `.sha256` file and pgwt says so.
 - A jar is a zip; `zip.ts` reads the one `.txz` entry (deflate through `node:zlib`) and `tar -xJf` unpacks it, so the
   machine needs only `tar` with xz support (macOS and GitHub's Ubuntu images have it).
+- **Every start checks the cached build again** (`verify.ts`), because the cache may be shared, synced or filled by
+  someone else, and `.pgwt-sha256` only says what was downloaded, not what's on disk now. `PINNED_TREES` pins the
+  `treeHash` of each pinned jar once unpacked: every folder, link target and file (its SHA-256 and owner-execute bit),
+  in name order. Hashing all of it costs 0.3–0.5 s for the 300 MB macOS build (measured 2026-12-04 on an M-series Mac
+  at load 80), too slow for every `up`, so the first check in a data folder notes the tree and a fingerprint of the
+  files (name, inode, size, mode, modification and change time) in `verified/`, and later starts only compare the
+  fingerprint (about 10 ms). Changing a file's contents or replacing it changes its change time or inode, and only the
+  kernel sets change times, so a matching fingerprint means nothing changed. The note lives in the data folder, which
+  is the user's own; whoever can write it can change their servers anyway. A version pgwt doesn't pin is checked against
+  the `.pgwt-tree` written when it was unpacked. `bun tools/tree-hashes.ts` prints `PINNED_TREES` for a new pin.
+- **The base `initdb` lives in the data folder**, not the cache: it's cloned into every new server and nothing checks
+  it, so it has to come from a folder only the user writes. The cache then holds only checked binaries and works
+  read-only (a cache another program fills for several users).
 - `PGWT_PG_BIN` points at your own `initdb`/`pg_ctl`/`postgres` (Homebrew's `postgresql@17`, Postgres.app) and skips
   the download.
 
@@ -47,7 +61,14 @@ signed builds (universal arm64 + x86_64); all four platforms include contrib (`p
   (a stopped worktree keeps its port) and nothing listens on it. The port is saved in `instance.json`, so the URL stays
   the same across restarts. If another program took it meanwhile, `up` moves the server and says so.
 - **Settings:** `initdb` appends `include_if_exists = 'pgwt.conf'` to `postgresql.conf`, and every start rewrites
-  `pgwt.conf` from the defaults, the config's `settings`, the port and the socket folder. Config changes apply on the
+  `pgwt.conf` from the defaults, the config's `settings`, the listen address, the port and the socket folder.
+  `settings` is an allow-list (`settings.ts`): a `pgwt.toml` arrives with whatever repository you clone, and Postgres
+  settings can run commands (`archive_command`, `restore_command`, `ssl_passphrase_command`), load code
+  (`*_preload_libraries`, `dynamic_library_path`), write files where they say (`log_directory`) or listen on the
+  network (`listen_addresses`), and a superuser on a reachable server with the default password can run any command
+  (`COPY … TO PROGRAM`). The list keeps what tunes a local server and nothing else; values with control characters
+  are refused too, since `postgresql.conf` can't quote a line break. The listen address also goes on `pg_ctl`'s command
+  line (`-o "-h 127.0.0.1"`), which outranks `postgresql.auto.conf`, so `ALTER SYSTEM` can't widen it either. Config changes apply on the
   next start, and a plain `pg_ctl start` by hand gets the same settings.
 - **Auth** matches the official Docker image: `scram-sha-256` over TCP, `trust` over the unix socket. The password is
   the fixed local one from the config.
