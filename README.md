@@ -246,4 +246,4 @@ postgres`, wiring `DATABASE_URL`, building templates for seeded test databases, 
 
 ## License
 
-MIT
+MIT, see [`LICENSE.md`](LICENSE.md).
