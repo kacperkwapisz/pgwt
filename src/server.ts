@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { SQL } from "bun";
 
-import { LISTEN_ADDRESS } from "./config.ts";
+import { pinnedSettings, type Pins } from "./config.ts";
 import { PgwtError } from "./errors.ts";
 import type { Env } from "./paths.ts";
 
@@ -87,19 +88,75 @@ export function initdb(options: InitOptions) {
   writeFileSync(conf, `${readFileSync(conf, "utf8")}\n# Settings from pgwt (pgwt.toml), rewritten on every start\ninclude_if_exists = 'pgwt.conf'\n`);
 }
 
+/** A password nobody can guess: 32 URL-safe characters (192 random bits), so it needs no quoting in a URL. */
+export function randomPassword() {
+  return randomBytes(24).toString("base64url");
+}
+
+/** What `prepareData` fixes in a data folder before a start. */
+export type PrepareOptions = { dataDir: string; socketDir: string; log: (line: string) => void };
+
+const HBA = `# Written by pgwt on every start: a password over TCP, and over the unix socket, whose folder only this user opens, none
+local all all trust
+host all all 127.0.0.1/32 scram-sha-256
+host all all ::1/128 scram-sha-256
+`;
+
+/**
+ * Puts back what a client may have changed in a stopped server's data folder: `pg_hba.conf` is pgwt's again, and
+ * `postgresql.auto.conf` (what `ALTER SYSTEM` writes) is emptied, with a note naming what it held. The socket folder
+ * is made and closed to everyone but this user.
+ */
+export function prepareData(options: PrepareOptions) {
+  const { dataDir, socketDir, log } = options;
+  const auto = path.join(dataDir, "postgresql.auto.conf");
+  const held = existsSync(auto) ? readFileSync(auto, "utf8").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")) : [];
+
+  if (held.length > 0) log(`postgresql.auto.conf had settings from ALTER SYSTEM (${held.map((line) => line.split("=")[0]?.trim()).join(", ")}); pgwt cleared them. Put the ones pgwt allows in pgwt.toml instead.`);
+  writeFileSync(auto, "");
+  writeFileSync(path.join(dataDir, "pg_hba.conf"), HBA, { mode: 0o600 });
+
+  if (socketDir) {
+    mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    chmodSync(socketDir, 0o700);
+  }
+}
+
+/** Options for `setPassword`. */
+export type PasswordOptions = { bin: string; dataDir: string; user: string; password: string; env: Env };
+
+/**
+ * Sets `user`'s password in a stopped server's data folder with Postgres in single-user mode, which listens nowhere,
+ * so no client can connect with the old password meanwhile. About 0.1 s; done when a server is created.
+ */
+export function setPassword(options: PasswordOptions) {
+  const statement = `ALTER ROLE "${options.user}" PASSWORD '${options.password.replaceAll("'", "''")}'\n`;
+  const run = spawnSync(path.join(options.bin, "postgres"), ["--single", "-D", options.dataDir, "-c", "archive_mode=off", "postgres"], { input: statement, encoding: "utf8", env: { ...options.env, TZ: "UTC", LC_ALL: "C" } });
+  const output = `${run.stdout}${run.stderr}`.replaceAll(options.password, "***");
+
+  if (run.status !== 0 || /\bERROR:/u.test(output)) throw new PgwtError("start_failed", `Couldn't set the server's password:\n${output.trim()}`);
+}
+
+const shellWord = (text: string) => `'${text.replaceAll("'", String.raw`'\''`)}'`;
+
+/** The `-c name=value` options that pin `pinnedSettings` on the server's command line (pg_ctl runs it through `sh`). */
+export function pinnedOptions(pins: Pins) {
+  return pinnedSettings(pins).map(([name, value]) => `-c ${shellWord(`${name}=${value}`)}`).join(" ");
+}
+
 const POLL_MS = 10;
 
 /** Options for `startServer`. */
-export type StartOptions = { bin: string; dataDir: string; logFile: string; timeoutMs?: number };
+export type StartOptions = { bin: string; dataDir: string; logFile: string; pins: Pins; timeoutMs?: number };
 
 /**
  * Starts the server with `pg_ctl` (so it outlives this process) and waits until `postmaster.pid` says it accepts
- * connections. Polls every 10 ms instead of `pg_ctl -w`'s 100 ms. The listen address goes on the command line, which
- * wins over every config file, `postgresql.auto.conf` (`ALTER SYSTEM`) included.
+ * connections. Polls every 10 ms instead of `pg_ctl -w`'s 100 ms. `pinnedSettings` go on the command line, which wins
+ * over every config file, `postgresql.auto.conf` (`ALTER SYSTEM`) included.
  */
 export async function startServer(options: StartOptions) {
-  const { bin, dataDir, logFile, timeoutMs = 60_000 } = options;
-  const started = spawnSync(path.join(bin, "pg_ctl"), ["start", "-D", dataDir, "-l", logFile, "-o", `-h ${LISTEN_ADDRESS}`, "-W", "-s"], { encoding: "utf8" });
+  const { bin, dataDir, logFile, pins, timeoutMs = 60_000 } = options;
+  const started = spawnSync(path.join(bin, "pg_ctl"), ["start", "-D", dataDir, "-l", logFile, "-o", pinnedOptions(pins), "-W", "-s"], { encoding: "utf8" });
 
   if (started.status !== 0) throw new PgwtError("start_failed", `pg_ctl start failed: ${started.stderr.trim()}\n${logTail(logFile)}`);
   const deadline = Date.now() + timeoutMs;

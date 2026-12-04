@@ -8,10 +8,10 @@ import { renderSettings } from "./config.ts";
 import type { Context } from "./context.ts";
 import { PgwtError } from "./errors.ts";
 import { withLock } from "./lock.ts";
-import { connectionOf, instancePaths, listInstances, readMeta, writeMeta, type InstanceMeta } from "./meta.ts";
+import { connectionOf, instancePaths, listInstances, readMeta, storedPassword, writeMeta, writePassword, type InstanceMeta } from "./meta.ts";
 import { dataRoot, type Env, socketDirFor } from "./paths.ts";
 import { allocatePort, isPortFree } from "./ports.ts";
-import { connectionUrl, ensureDatabase, runningServer, startServer, stopServer } from "./server.ts";
+import { connectionUrl, ensureDatabase, prepareData, randomPassword, runningServer, setPassword, startServer, stopServer } from "./server.ts";
 import { pickTemplate, type StoredTemplate } from "./templates.ts";
 
 /** What `up` did: found the server running, started it, or created its data first. */
@@ -42,15 +42,26 @@ async function createData(context: Context, dataDir: string, template: StoredTem
       throw new PgwtError("template_version_mismatch", `Template ${template.name} is Postgres ${majorOf(template.version)} and this worktree runs ${majorOf(binaries.version)}; rebuild it with pgwt template build ${template.name}`);
     }
 
-    return { clone: cloneDir(template.dataDir, dataDir), version: template.version, origin: `template:${template.name}@${template.key}`, user: template.user, password: template.password };
+    return { clone: cloneDir(template.dataDir, dataDir), version: template.version, origin: `template:${template.name}@${template.key}`, user: template.user };
   }
 
-  const { user, password } = context.config;
-
-  return { clone: cloneDir(await ensureBase(context, binaries), dataDir), version: binaries.version, origin: "initdb", user, password };
+  return { clone: cloneDir(await ensureBase(context, binaries), dataDir), version: binaries.version, origin: "initdb", user: context.config.user };
 }
 
-async function start(context: Context, meta: InstanceMeta) {
+function ensurePassword(context: Context, meta: InstanceMeta, data: { bin: string; fresh: boolean }) {
+  const paths = instancePaths(context.env, meta.id);
+  const stored = storedPassword(paths.meta);
+  const wanted = context.config.password ?? stored ?? randomPassword();
+
+  meta.password = wanted;
+
+  if (wanted === stored && !data.fresh) return;
+  setPassword({ bin: data.bin, dataDir: paths.data, user: meta.user, password: wanted, env: context.env });
+  writePassword(paths.meta, wanted);
+  writeMeta(paths.meta, meta);
+}
+
+async function start(context: Context, meta: InstanceMeta, freshData: boolean) {
   const paths = instancePaths(context.env, meta.id);
   const binaries = await ensureBinaries(context.config.version, context.env, context.log);
 
@@ -66,14 +77,18 @@ async function start(context: Context, meta: InstanceMeta) {
     writeMeta(paths.meta, meta);
   }
 
-  writeFileSync(path.join(paths.data, "pgwt.conf"), renderSettings(context.config, meta.port, socketDirFor(paths.dir, meta.port)));
-  await startServer({ bin: binaries.bin, dataDir: paths.data, logFile: paths.log });
+  const pins = { port: meta.port, socketDir: socketDirFor(paths.dir, meta.port), dataDir: paths.data, major: majorOf(binaries.version) };
+
+  writeFileSync(path.join(paths.data, "pgwt.conf"), renderSettings(context.config, pins));
+  prepareData({ dataDir: paths.data, socketDir: pins.socketDir, log: context.log });
+  ensurePassword(context, meta, { bin: binaries.bin, fresh: freshData });
+  await startServer({ bin: binaries.bin, dataDir: paths.data, logFile: paths.log, pins });
 }
 
 function freshMeta(context: Context, port: number) {
   const { worktree, config } = context;
 
-  return { id: worktree.id, worktree: worktree.root, repoRoot: worktree.repoRoot, repoId: worktree.repoId, port, version: config.version, user: config.user, password: config.password, database: config.database, idleTimeoutMs: config.idle_timeout, createdAt: new Date().toISOString(), origin: "creating" } satisfies InstanceMeta;
+  return { id: worktree.id, worktree: worktree.root, repoRoot: worktree.repoRoot, repoId: worktree.repoId, port, version: config.version, user: config.user, password: "", database: config.database, idleTimeoutMs: config.idle_timeout, createdAt: new Date().toISOString(), origin: "creating" } satisfies InstanceMeta;
 }
 
 async function create(context: Context, template: StoredTemplate | null) {
@@ -91,7 +106,7 @@ async function create(context: Context, template: StoredTemplate | null) {
 
   try {
     const made = await createData(context, paths.data, template);
-    const meta: InstanceMeta = { ...freshMeta(context, port), version: made.version, user: made.user, password: made.password, origin: made.origin };
+    const meta: InstanceMeta = { ...freshMeta(context, port), version: made.version, user: made.user, origin: made.origin };
 
     writeMeta(paths.meta, meta);
 
@@ -135,7 +150,7 @@ async function upLocked(context: Context, startedAt: number) {
     return finish("running");
   }
 
-  await start(context, meta);
+  await start(context, meta, !existing);
 
   if (!existing) await ensureDatabase(connectionOf(meta));
 
@@ -161,7 +176,7 @@ export function down(env: Env, id: string) {
 
 async function recreate(context: Context, previous: InstanceMeta, template: StoredTemplate | null) {
   const made = await createData(context, instancePaths(context.env, previous.id).data, template);
-  const meta: InstanceMeta = { ...previous, version: made.version, user: made.user, password: made.password, database: context.config.database, origin: made.origin, idleTimeoutMs: context.config.idle_timeout, createdAt: new Date().toISOString() };
+  const meta: InstanceMeta = { ...previous, version: made.version, user: made.user, database: context.config.database, origin: made.origin, idleTimeoutMs: context.config.idle_timeout, createdAt: new Date().toISOString() };
 
   return { meta, clone: made.clone };
 }
@@ -174,7 +189,7 @@ async function resetLocked(context: Context, from: string | null, startedAt: num
   await stopServer(paths.data);
   const { meta, clone } = previous && previous.origin !== "creating" ? await recreate(context, previous, template) : await create(context, template);
 
-  await start(context, meta);
+  await start(context, meta, true);
   await ensureDatabase(connectionOf(meta));
   writeMeta(paths.meta, meta);
 

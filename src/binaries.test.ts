@@ -128,10 +128,14 @@ describe("downloads", () => {
     await expect(ensureBinaries("99.3.0", { PGWT_CACHE_DIR: cache, PGWT_DATA_DIR: path.join(scratch, "data-installer") }, (line) => line)).rejects.toThrow("changed since it was installed");
   });
 
-  test("PGWT_PG_BIN uses your own binaries and reads their version", async () => {
+  test("PGWT_PG_BIN needs PGWT_PG_BIN_UNCHECKED=1, then uses your own binaries, reads their version and says they're unchecked", async () => {
     const { dir } = fakeBundle("16.4");
-    const binaries = await ensureBinaries("17", { PGWT_PG_BIN: path.join(dir, "bin") }, (line) => line);
+    const lines: string[] = [];
+
+    await expect(ensureBinaries("17", { PGWT_PG_BIN: path.join(dir, "bin") }, (line) => lines.push(line))).rejects.toThrow("set PGWT_PG_BIN_UNCHECKED=1 as well");
+    const binaries = await ensureBinaries("17", { PGWT_PG_BIN: path.join(dir, "bin"), PGWT_PG_BIN_UNCHECKED: "1" }, (line) => lines.push(line));
 
     expect(binaries).toEqual({ bin: path.join(dir, "bin"), version: "16.4", source: "PGWT_PG_BIN" });
+    expect(lines).toEqual([`Using unchecked Postgres binaries from PGWT_PG_BIN (${path.join(dir, "bin")}): pgwt checks only its own downloads`]);
   });
 });

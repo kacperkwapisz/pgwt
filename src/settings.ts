@@ -104,6 +104,11 @@ const EXTENSION_PREFIXES = new Set<string>([...SAFE_PRELOAD, "plpgsql", "pg_trgm
 // oxlint-disable-next-line no-control-regex -- a setting's value must not hold a line break or other control character, which postgresql.conf can't quote
 const CONTROL = /[\u0000-\u001F\u007F]/u;
 
+/** True when `text` holds a line break or another control character, which neither `postgresql.conf` nor pgwt's own files can hold. */
+export function hasControlCharacter(text: string) {
+  return CONTROL.test(text);
+}
+
 /** Why a setting is refused, or null when a config may set it to this value. */
 export function settingProblem(name: string, value: string | number | boolean) {
   if (CONTROL.test(String(value))) return `${name}'s value has a line break or another control character`;

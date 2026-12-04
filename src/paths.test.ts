@@ -72,7 +72,7 @@ describe("findWorktree", () => {
 
 describe("socketDirFor", () => {
   test("keeps the folder while the socket path fits, else turns the socket off", () => {
-    expect(socketDirFor("/short", 55_000)).toBe("/short");
+    expect(socketDirFor("/short", 55_000)).toBe("/short/socket");
     expect(socketDirFor(`/${"x".repeat(120)}`, 55_000)).toBe("");
   });
 });

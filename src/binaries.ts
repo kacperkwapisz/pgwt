@@ -223,13 +223,17 @@ export function verifyCached(check: BuildCheck) {
 }
 
 /**
- * Postgres binaries for `spec` (a major or full version): `PGWT_PG_BIN` when set, else the cached download in
+ * Postgres binaries for `spec` (a major or full version): `PGWT_PG_BIN` when set together with
+ * `PGWT_PG_BIN_UNCHECKED=1` (nothing checks those, and pgwt says so every time), else the cached download in
  * `~/.cache/pgwt/<version>/<platform>`, downloaded and checked on first use and checked again before every use
  * (`verifyBuild`: against `PINNED_TREES`, or for a version pgwt doesn't pin, against the tree recorded at install).
  */
 export async function ensureBinaries(spec: string, env: Env, log: (line: string) => void) {
   if (env.PGWT_PG_BIN) {
     const bin = path.resolve(env.PGWT_PG_BIN);
+
+    if (env.PGWT_PG_BIN_UNCHECKED !== "1") throw new PgwtError("binaries_invalid", `PGWT_PG_BIN is ${bin}, which pgwt can't check against a pinned build. If you trust it, set PGWT_PG_BIN_UNCHECKED=1 as well; otherwise unset PGWT_PG_BIN to use pgwt's checked builds`);
+    log(`Using unchecked Postgres binaries from PGWT_PG_BIN (${bin}): pgwt checks only its own downloads`);
 
     for (const tool of ["initdb", "pg_ctl", "postgres"]) {
       if (!existsSync(path.join(bin, tool))) throw new PgwtError("binaries_invalid", `PGWT_PG_BIN is ${bin}, which has no ${tool}`);

@@ -10,9 +10,9 @@ script reads goes to stdout; `--json` turns it into JSON.
 ~/.cache/pgwt/                       $PGWT_CACHE_DIR, else $XDG_CACHE_HOME/pgwt; may be read-only
   17.12.0/darwin-arm64/{bin,lib,share}   Postgres, unpacked from the zonky jar, with .pgwt-sha256 and .pgwt-tree
 ~/.local/share/pgwt/                 $PGWT_DATA_DIR, else $XDG_DATA_HOME/pgwt
-  base/17.12.0-<hash>/data           one initdb per version, user, password and locale
+  base/17.12.0-<hash>/data           one initdb per version, user and locale
   verified/17.12.0-<platform>.json   the build's tree hash and the fingerprint of its files when it last matched
-  instances/<slug>-<hash>/           one per worktree: data/, instance.json, postgres.log, the unix socket
+  instances/<slug>-<hash>/           one per worktree: data/, instance.json, password (0600), postgres.log, socket/ (0700)
   templates/<repo>/<name>/<key>/     data/ and template.json
   locks/                             flock files: one per instance, ports.lock, watch.lock
   watch.log                          what the idle watcher stopped
@@ -50,7 +50,9 @@ signed builds (universal arm64 + x86_64); all four platforms include contrib (`p
   it, so it has to come from a folder only the user writes. The cache then holds only checked binaries and works
   read-only (a cache another program fills for several users).
 - `PGWT_PG_BIN` points at your own `initdb`/`pg_ctl`/`postgres` (Homebrew's `postgresql@17`, Postgres.app) and skips
-  the download.
+  the download and every check, so it needs `PGWT_PG_BIN_UNCHECKED=1` beside it, and pgwt logs that the build is
+  unchecked on every use. Hashing a Homebrew prefix on every start would be slow and match nothing pinned, and a
+  variable that quietly swaps the binaries is what a repository's `.envrc` or another program could set.
 
 ## One server per worktree (`instance.ts`, `server.ts`)
 
@@ -63,24 +65,42 @@ signed builds (universal arm64 + x86_64); all four platforms include contrib (`p
   (a stopped worktree keeps its port) and nothing listens on it. The port is saved in `instance.json`, so the URL stays
   the same across restarts. If another program took it meanwhile, `up` moves the server and says so.
 - **Settings:** `initdb` appends `include_if_exists = 'pgwt.conf'` to `postgresql.conf`, and every start rewrites
-  `pgwt.conf` from the defaults, the config's `settings`, the listen address, the port and the socket folder.
-  `settings` is an allow-list (`settings.ts`): a `pgwt.toml` arrives with whatever repository you clone, and Postgres
-  settings can run commands (`archive_command`, `restore_command`, `ssl_passphrase_command`), load code
-  (`*_preload_libraries`, `dynamic_library_path`), write files where they say (`log_directory`) or listen on the
-  network (`listen_addresses`), and a superuser on a reachable server with the default password can run any command
-  (`COPY … TO PROGRAM`). The list keeps what tunes a local server and nothing else; values with control characters
-  are refused too, since `postgresql.conf` can't quote a line break. The listen address also goes on `pg_ctl`'s command
-  line (`-o "-h 127.0.0.1"`), which outranks `postgresql.auto.conf`, so `ALTER SYSTEM` can't widen it either. Config changes apply on the
-  next start, and a plain `pg_ctl start` by hand gets the same settings.
-- **Auth** matches the official Docker image: `scram-sha-256` over TCP, `trust` over the unix socket. The password is
-  the fixed local one from the config.
+  `pgwt.conf` from the defaults, the config's `settings` and `pinnedSettings`. `settings` is an allow-list
+  (`settings.ts`): a `pgwt.toml` arrives with whatever repository you clone, and Postgres settings can run commands
+  (`archive_command`, `restore_command`, `ssl_passphrase_command`), load code (`*_preload_libraries`,
+  `dynamic_library_path`), write files where they say (`log_directory`) or listen on the network (`listen_addresses`),
+  and a superuser on a reachable server can run any command (`COPY … TO PROGRAM`). The list keeps what tunes a local
+  server and nothing else; values with control characters are refused too, since `postgresql.conf` can't quote a line
+  break. TOML reads an unquoted `auto_explain.log_min_duration` as a table, so `config.ts` folds one level of tables
+  back into dotted names before the check. Config changes apply on the next start, and a plain `pg_ctl start` by hand
+  gets the same settings.
+- **Pinned settings** (`pinnedSettings` in `config.ts`): the listen address, port, socket folder,
+  `unix_socket_permissions=0700`, `archive_mode=off`, `hba_file` and on 17+ `allow_alter_system=off` go on the
+  server's command line as `-c` options (`pg_ctl -o`, shell-quoted, since `pg_ctl` runs it through `sh`), which
+  outrank `postgresql.conf` and `postgresql.auto.conf`. A client that ran `ALTER SYSTEM` (before 17, or on a server
+  from an older pgwt) or rewrote `postgresql.conf` with `COPY … TO` could otherwise move the port, open the socket to
+  everyone with trust login, or turn on archiving with a command of its own for every later start. `prepareData` also
+  empties `postgresql.auto.conf` (logging what it held, so a surprise is visible) and writes `pg_hba.conf` again
+  before each start; both cost a file write. This doesn't stop a superuser from writing files as the user, so it
+  isn't a boundary against a client already logged in; it keeps what a session changes from outliving the session.
+- **Auth:** `scram-sha-256` over TCP, `trust` over the unix socket, whose folder (`<instance>/socket`) and socket are
+  0700, so only this user opens it. Every server has its own random password (`randomPassword`, 192 bits, URL-safe so
+  it needs no quoting), stored in `<instance>/password` (0600) and kept out of `instance.json`. Other programs on the
+  machine reach 127.0.0.1 too (another agent's sandbox on the same Mac), and a shared default password would let them
+  into every server. The base `initdb` gets a random password that's forgotten at once; `setPassword` sets the
+  instance's own with Postgres in single-user mode (`postgres --single`, about 0.06–0.12 s measured on an M-series
+  Mac) before its first start. Single-user mode listens nowhere, so there's no moment when a known password works,
+  and it needs no socket, which a deep `$PGWT_DATA_DIR` doesn't have. It runs only when the data is new or reset,
+  when the config's `password` changed, or once for an instance from pgwt 0.1.0 (whose `instance.json` still holds
+  `postgres`), so a normal `up` doesn't pay for it. `reset` keeps the password, so the URL stays the same. A template
+  build sets a random password the same way, and `template.json` no longer records one.
 - **Locale** defaults to `C`. That's how `postgres:*-alpine` sorts (musl has no collation), which is what the
   projects pgwt replaces run; set `locale = "en_US.UTF-8"` to sort like the Debian image.
 - **Start:** `pg_ctl start -W` (so the server belongs to no pgwt process), then poll `postmaster.pid` every 10 ms until
   its status line says `ready`. `pg_ctl -w` polls every 100 ms. **Stop:** `SIGINT` (fast shutdown: clients
   disconnected, clean checkpoint), then poll until the process is gone.
-- **The unix socket** sits in the instance folder. macOS limits a socket path to 104 bytes; when the path would be
-  longer (a deep `$PGWT_DATA_DIR`), the server listens on TCP only.
+- **The unix socket** sits in the instance's `socket` folder. macOS limits a socket path to 104 bytes; when the path
+  would be longer (a deep `$PGWT_DATA_DIR`), the server listens on TCP only.
 
 ## Templates (`templates.ts`, `build.ts`)
 

@@ -59,11 +59,11 @@ function configCheck(root: string, env: Env) {
 
 async function ownBinariesCheck(config: Config, env: Env) {
   try {
-    const binaries = await ensureBinaries(config.version, env, log);
+    const binaries = await ensureBinaries(config.version, env, (line) => line);
 
-    return ok("binaries", `Postgres ${binaries.version} from PGWT_PG_BIN (${binaries.bin})`);
+    return warn({ name: "binaries", message: `Postgres ${binaries.version} from PGWT_PG_BIN (${binaries.bin}), which pgwt doesn't check`, fix: "Unset PGWT_PG_BIN and PGWT_PG_BIN_UNCHECKED to use pgwt's checked builds" });
   } catch (cause) {
-    return fail({ name: "binaries", message: messageOf(cause), fix: "Point PGWT_PG_BIN at a folder with initdb, pg_ctl and postgres, or unset it to use pgwt's builds", code: "binaries_invalid" });
+    return fail({ name: "binaries", message: messageOf(cause), fix: "Point PGWT_PG_BIN at a folder with initdb, pg_ctl and postgres and set PGWT_PG_BIN_UNCHECKED=1, or unset it to use pgwt's checked builds", code: "binaries_invalid" });
   }
 }
 
