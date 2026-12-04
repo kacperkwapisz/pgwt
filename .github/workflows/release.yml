@@ -1,7 +1,8 @@
 name: Release
 
 # On a version tag (v0.1.0): run the full check, build the four binaries on macOS (Bun signs the macOS ones there),
-# smoke-test each on its own platform, then publish them with SHA256SUMS and install.sh as a GitHub release.
+# smoke-test each on its own platform, then publish them with SHA256SUMS and install.sh as a GitHub release whose notes
+# are the version's section of CHANGELOG.md.
 on:
   push:
     tags: ['v*.*.*']
@@ -28,6 +29,11 @@ jobs:
       - uses: ./.github/actions/setup
       # tools/build.ts refuses a tag that doesn't match package.json and src/version.ts.
       - run: bun tools/build.ts
+      # Fails when CHANGELOG.md has no dated section for this version.
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh tools/release-notes.sh "${TAG#v}" > dist/RELEASE_NOTES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -80,4 +86,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/pgwt-* dist/SHA256SUMS install.sh --repo "$GITHUB_REPOSITORY" --title "pgwt $TAG" --generate-notes --verify-tag
+        run: gh release create "$TAG" dist/pgwt-* dist/SHA256SUMS install.sh --repo "$GITHUB_REPOSITORY" --title "pgwt $TAG" --notes-file dist/RELEASE_NOTES.md --verify-tag

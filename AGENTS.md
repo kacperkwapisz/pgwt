@@ -29,5 +29,7 @@ next to it.
 ## Releases
 
 `git tag vX.Y.Z && git push origin vX.Y.Z` runs `.github/workflows/release.yml`: it builds the four binaries, smoke
-tests them, and attaches them with `SHA256SUMS` to a GitHub release. Bump `version` in `package.json` and
-`src/version.ts` together first (a test checks they match). Commits follow Conventional Commits.
+tests them, and attaches them with `SHA256SUMS` to a GitHub release whose notes are the version's section of
+`CHANGELOG.md`. Before tagging, bump `version` in `package.json` and `src/version.ts` together (a test checks they
+match) and give the version's `CHANGELOG.md` heading its date; `tools/release-notes.sh X.Y.Z` prints the notes and fails
+while the heading still says `unreleased`. Commits follow Conventional Commits.
